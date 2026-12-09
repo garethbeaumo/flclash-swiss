@@ -1,263 +1,225 @@
-import 'dart:math' as math;
-import 'dart:ui' show ClipOp;
-
+import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/state.dart';
-import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/dashboard/layout.dart';
 import 'package:fl_clash/views/dashboard/style.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/widgets.dart';
-import 'package:prism_ui/shapes/shapes.dart';
-import 'package:prism_ui/prism_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
-EdgeInsets dashboardCardPadding(DashboardDensity density) => switch (density) {
-  DashboardDensity.standard => const EdgeInsets.symmetric(
-    horizontal: 22,
-    vertical: 20,
-  ),
-  DashboardDensity.compact => const EdgeInsets.symmetric(
-    horizontal: 20,
-    vertical: 16,
-  ),
-  DashboardDensity.mobile => const EdgeInsets.symmetric(
-    horizontal: 20,
-    vertical: 18,
-  ),
-};
+const _mobilePadding = EdgeInsets.only(top: 12, bottom: 16);
+const _rule = 2.0;
+const _controlHeight = 48.0;
 
-double dashboardCardRadius(DashboardDensity density) => density.isDesktop
-    ? DashboardCorner.desktopCard
-    : DashboardCorner.mobileCard;
-
+/// A module of the dashboard. On a phone each stands under a rule of its
+/// own; on desktop the grid draws one over each row of modules instead.
 class DashboardCard extends StatelessWidget {
   const DashboardCard({
     super.key,
     this.padding,
     this.onTap,
     this.semanticLabel,
-    this.clipBehavior = Clip.none,
-    this.side = BorderSide.none,
     required this.child,
   });
 
   final EdgeInsetsGeometry? padding;
   final VoidCallback? onTap;
   final String? semanticLabel;
-
-  /// Drawn over the content, which may bleed to the card's edge.
-  final BorderSide side;
-
-  /// Off by default so a control swelling under an [ElasticPress] can paint
-  /// past the card's edge; only a card whose own content bleeds clips.
-  final Clip clipBehavior;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final density = DashboardDensityScope.of(context);
-    final shape = AppShape.all(dashboardCardRadius(density));
+    final mobile = !DashboardDensityScope.of(context).isDesktop;
     final content = Padding(
-      padding: padding ?? dashboardCardPadding(density),
+      padding: padding ?? (mobile ? _mobilePadding : EdgeInsets.zero),
       child: child,
     );
-    final onTap = this.onTap;
-    final color = DashboardColors.of(context).card;
-    final card = Container(
-      clipBehavior: clipBehavior,
-      decoration: ShapeDecoration(color: color, shape: shape),
-      foregroundDecoration: side == BorderSide.none
-          ? null
-          : ShapeDecoration(shape: shape.copyWith(side: side)),
-      child: onTap == null
-          ? content
-          : PressSurface(
-              fill: Colors.transparent,
-              shape: shape,
-              onPressed: onTap,
-              childFills: true,
-              child: Semantics(label: semanticLabel, child: content),
-            ),
-    );
-    final shadowed = CustomPaint(
-      painter: _CardShadowPainter(
-        shape: shape,
-        shadows: DashboardShadows.e1(context),
-        opaque: color.a == 1,
-        textDirection: Directionality.of(context),
+    return Semantics(
+      container: true,
+      label: semanticLabel,
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          border: mobile
+              ? Border(top: BorderSide(color: context.colorScheme.onSurface))
+              : null,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: onTap == null
+              ? content
+              : FocusRing(
+                  shape: AppShape.none,
+                  child: InkWell(
+                    customBorder: AppShape.none,
+                    onTap: onTap,
+                    child: content,
+                  ),
+                ),
+        ),
       ),
-      child: card,
     );
-    if (onTap != null) {
-      return shadowed;
-    }
-    return Semantics(container: true, label: semanticLabel, child: shadowed);
   }
 }
 
-/// Casts [shadows] as [ShapeDecoration] does but skips what an [opaque] card
-/// hides: Impeller shades all of a blurred superellipse's bounds.
-class _CardShadowPainter extends CustomPainter {
-  const _CardShadowPainter({
-    required this.shape,
-    required this.shadows,
-    required this.opaque,
-    required this.textDirection,
-  });
-
-  static const _fillRim = 1.0;
-
-  final RoundedSuperellipseBorder shape;
-  final List<BoxShadow> shadows;
-  final bool opaque;
-  final TextDirection textDirection;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    canvas.save();
-    if (opaque) {
-      final inset = _straightFrom(rect);
-      if (inset != null) {
-        canvas
-          ..clipRect(
-            Rect.fromLTRB(
-              inset,
-              _fillRim,
-              size.width - inset,
-              size.height - _fillRim,
-            ),
-            clipOp: ClipOp.difference,
-          )
-          ..clipRect(
-            Rect.fromLTRB(
-              _fillRim,
-              inset,
-              size.width - _fillRim,
-              size.height - inset,
-            ),
-            clipOp: ClipOp.difference,
-          );
-      }
-    }
-    for (final shadow in shadows) {
-      shape.paintInterior(
-        canvas,
-        rect.shift(shadow.offset).inflate(shadow.spreadRadius),
-        shadow.toPaint(),
-        textDirection: textDirection,
-      );
-    }
-    canvas.restore();
-  }
-
-  /// Where the clip may start from a corner, clear of the fill's rim; null
-  /// when the card is too small to hide any shadow.
-  double? _straightFrom(Rect rect) {
-    final outline = shape.borderRadius
-        .resolve(textDirection)
-        .toRSuperellipse(rect);
-    final half = rect.shortestSide / 2;
-    var outside = 0.0;
-    var inside = half;
-    if (!outline.contains(Offset(inside, _fillRim))) {
-      return null;
-    }
-    while (inside - outside > 0.25) {
-      final middle = (outside + inside) / 2;
-      if (outline.contains(Offset(middle, _fillRim))) {
-        inside = middle;
-      } else {
-        outside = middle;
-      }
-    }
-    final from = inside + _fillRim;
-    return from < half ? from : null;
-  }
-
-  @override
-  bool shouldRepaint(_CardShadowPainter oldDelegate) =>
-      oldDelegate.shape != shape ||
-      !listEquals(oldDelegate.shadows, shadows) ||
-      oldDelegate.opaque != opaque ||
-      oldDelegate.textDirection != textDirection;
-}
-
+/// A module's label, in the secondary color; with [onTap] it carries an
+/// arrow and opens the page or sheet the module sums up.
 class DashboardCardHeader extends StatelessWidget {
   const DashboardCardHeader({
     super.key,
-    this.glyph,
     required this.title,
-    this.leading = const [],
-    this.trailing = const [],
-    this.chevron = false,
+    this.onTap,
+    this.trailing,
   });
 
-  static const height = 24.0;
-  static const glyphSize = 18.0;
-
-  final Glyph? glyph;
   final String title;
-
-  /// Sits right after the title, before the space that pushes [trailing] out.
-  final List<Widget> leading;
-  final List<Widget> trailing;
-  final bool chevron;
+  final VoidCallback? onTap;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
     final mobile = !DashboardDensityScope.of(context).isDesktop;
-    final scale = DashboardDensityScope.scaleOf(context);
-    final colorScheme = context.colorScheme;
-    final iconColor = colorScheme.onSurfaceVariant;
-    final style = mobile
-        ? DashboardText.mobileCardTitle(context)
-        : DashboardText.cardTitle(context);
-    final end = [
-      ...trailing,
-      if (chevron)
-        GlyphIcon(
-          AppGlyphs.chevronForward,
-          size: 18,
-          color: colorScheme.onSurfaceVariant,
-        ),
-    ];
-    final start = Row(
-      spacing: 8,
-      children: [
-        Flexible(
-          child: Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: style,
-          ),
-        ),
-        ...leading,
-      ],
-    );
-    return SizedBox(
-      height: (mobile ? 26 : height) * scale,
+    final style = DashboardText.label(context);
+    final row = ConstrainedBox(
+      constraints: BoxConstraints(minHeight: mobile ? 36 : 24),
       child: Row(
         spacing: 8,
         children: [
-          if (glyph case final glyph?)
-            GlyphIcon(glyph, size: glyphSize, color: iconColor),
           Expanded(
-            child: end.isEmpty
-                ? start
-                : DashboardCappedRow(
-                    start: start,
-                    end: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: 8,
-                      children: end,
-                    ),
-                  ),
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: style,
+            ),
           ),
+          ?trailing,
+          if (onTap != null) ExcludeSemantics(child: Text('→', style: style)),
         ],
       ),
+    );
+    if (onTap == null) {
+      return row;
+    }
+    return Semantics(
+      button: true,
+      label: title,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: FocusRing(
+        shape: AppShape.none,
+        child: InkWell(customBorder: AppShape.none, onTap: onTap, child: row),
+      ),
+    );
+  }
+}
+
+/// Underlined text that acts, as the design sets a link inside a line.
+class DashboardLink extends StatelessWidget {
+  const DashboardLink({
+    super.key,
+    required this.label,
+    required this.onTap,
+    this.minHeight = 32,
+    this.style,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final double minHeight;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: FocusRing(
+        shape: AppShape.none,
+        child: InkWell(
+          customBorder: AppShape.none,
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: minHeight),
+            child: Align(
+              widthFactor: 1,
+              alignment: AlignmentDirectional.centerStart,
+              child: Text(label, style: style ?? DashboardText.link(context)),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A value under its label, as the exit and the device facts are set.
+class DashboardFact extends StatelessWidget {
+  const DashboardFact({super.key, required this.label, required this.value});
+
+  final String label;
+  final Widget value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 4,
+      children: [
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: DashboardText.label(context),
+        ),
+        value,
+      ],
+    );
+  }
+}
+
+class DashboardFactText extends StatelessWidget {
+  const DashboardFactText(this.text, {super.key, this.color});
+
+  final String text;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: DashboardText.value(context, color: color),
+    );
+  }
+}
+
+/// A number set large with its unit after it, on one baseline.
+class DashboardFigure extends StatelessWidget {
+  const DashboardFigure({
+    super.key,
+    required this.value,
+    required this.unit,
+    required this.size,
+  });
+
+  final String value;
+  final String unit;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      spacing: 6,
+      children: [
+        Text(value, maxLines: 1, style: DashboardText.figure(context, size)),
+        Text(unit, maxLines: 1, style: DashboardText.unit(context)),
+      ],
     );
   }
 }
@@ -298,471 +260,296 @@ class DashboardFitText extends StatelessWidget {
   }
 }
 
-/// Lays [end] out first at its own width, up to [share] of the row and scaled
-/// down past that, so long translations or large text never overflow; [start]
-/// takes what is left.
-class DashboardCappedRow extends StatelessWidget {
-  const DashboardCappedRow({
+/// One of several choices, as segments in a 2 dp ink frame; the chosen one
+/// is filled with ink.
+class DashboardSegmented<T> extends StatelessWidget {
+  const DashboardSegmented({
     super.key,
-    required this.start,
-    required this.end,
-    this.share = 0.5,
-    this.spacing = 8,
+    required this.values,
+    required this.selected,
+    required this.labelOf,
+    required this.onSelected,
+    this.height = _controlHeight,
   });
 
-  final Widget start;
-  final Widget end;
-  final double share;
-  final double spacing;
+  final List<T> values;
+  final T selected;
+  final String Function(T value) labelOf;
+  final ValueChanged<T> onSelected;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) => Row(
-        spacing: spacing,
+    final ink = context.colorScheme.onSurface;
+    return Container(
+      height: height * DashboardDensityScope.scaleOf(context),
+      decoration: BoxDecoration(
+        border: Border.all(color: ink, width: _rule),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(child: start),
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: math.max(0, constraints.maxWidth - spacing) * share,
-            ),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: AlignmentDirectional.centerEnd,
-              child: SizedBox(
-                height: constraints.hasBoundedHeight
-                    ? constraints.maxHeight
-                    : null,
-                child: end,
+          for (final (index, value) in values.indexed)
+            Expanded(
+              child: _Segment(
+                label: labelOf(value),
+                selected: value == selected,
+                divided: index > 0,
+                onTap: () => onSelected(value),
               ),
             ),
-          ),
         ],
       ),
     );
   }
 }
 
-enum DashboardChipTone { idle, ok, warn }
-
-class DashboardChip extends StatelessWidget {
-  const DashboardChip({
-    super.key,
+class _Segment extends StatelessWidget {
+  const _Segment({
     required this.label,
-    this.tone = DashboardChipTone.idle,
-    this.dot = false,
-    this.large = false,
+    required this.selected,
+    required this.divided,
+    required this.onTap,
   });
 
   final String label;
-  final DashboardChipTone tone;
-  final bool dot;
-  final bool large;
+  final bool selected;
+  final bool divided;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = context.colorScheme;
-    final colors = DashboardColors.of(context);
-    final (background, foreground) = switch (tone) {
-      DashboardChipTone.idle => (colors.tone, colorScheme.onSurfaceVariant),
-      DashboardChipTone.ok => (colors.okContainer, colors.onOkContainer),
-      DashboardChipTone.warn => (colors.warnContainer, colors.onWarnContainer),
-    };
-    return Container(
-      height: large ? 28 : 24,
-      padding: EdgeInsets.symmetric(horizontal: large ? 12 : 10),
-      decoration: ShapeDecoration(color: background, shape: AppShape.full),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        spacing: 6,
-        children: [
-          if (dot)
-            DecoratedBox(
-              decoration: ShapeDecoration(
-                color: foreground,
-                shape: AppShape.circle,
+    final ink = colorScheme.onSurface;
+    final page = DashboardColors.of(context).page;
+    final style = selected
+        ? DashboardText.value(context, color: page)
+        : DashboardText.body(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      inMutuallyExclusiveGroup: true,
+      label: label,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: divided
+              ? BorderDirectional(
+                  start: BorderSide(color: ink, width: _rule),
+                )
+              : null,
+        ),
+        child: FocusRing(
+          shape: AppShape.none,
+          child: Material(
+            color: selected ? ink : Colors.transparent,
+            child: InkWell(
+              customBorder: AppShape.none,
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: style,
+                  ),
+                ),
               ),
-              child: const SizedBox.square(dimension: 6),
             ),
-          Text(
-            label,
-            maxLines: 1,
-            style: AppTextStyle.caption1
-                .of(context, emphasized: true)
-                .toTabular
-                .copyWith(color: foreground),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-/// A block inside a card, one tone off the card itself.
-class DashboardBlock extends StatelessWidget {
-  const DashboardBlock({
-    super.key,
-    required this.radius,
-    this.color,
-    this.padding = EdgeInsets.zero,
-    this.onTap,
-    this.semanticLabel,
-    required this.child,
-  });
-
-  final double radius;
-  final Color? color;
-  final EdgeInsetsGeometry padding;
-  final VoidCallback? onTap;
-  final String? semanticLabel;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final shape = AppShape.all(radius);
-    final content = Padding(padding: padding, child: child);
-    final fill = color ?? DashboardColors.of(context).tone;
-    final onTap = this.onTap;
-    if (onTap == null) {
-      return DecoratedBox(
-        decoration: ShapeDecoration(color: fill, shape: shape),
-        child: content,
-      );
-    }
-    return PressSurface(
-      fill: fill,
-      shape: shape,
-      onPressed: onTap,
-      childFills: true,
-      child: Semantics(label: semanticLabel, child: content),
-    );
-  }
-}
-
-/// An M3 Expressive shape, filled, with [child] centered on it.
-class ShapeBadge extends StatelessWidget {
-  const ShapeBadge({
-    super.key,
-    required this.shape,
-    required this.color,
-    required this.size,
-    this.rotation = 0,
-    this.ring,
-    this.child,
-  });
-
-  final RoundedPolygon shape;
-  final Color color;
-  final double size;
-
-  /// Turns the shape alone, leaving [child] upright.
-  final double rotation;
-  final BorderSide? ring;
-  final Widget? child;
-
-  @override
-  Widget build(BuildContext context) {
-    return CustomPaint(
-      painter: ShapePainter(
-        path: shapePathOf(shape),
-        color: color,
-        rotation: rotation,
-        ring: ring,
-      ),
-      child: SizedBox.square(
-        dimension: size,
-        child: child == null ? null : Center(child: child),
-      ),
-    );
-  }
-}
-
-final _shapePaths = Expando<Path>();
-
-Path shapePathOf(RoundedPolygon shape) => _shapePaths[shape] ??= shape.toPath();
-
-/// Paints a path laid out in the unit square, the space [MaterialShapes]
-/// are normalized to.
-class ShapePainter extends CustomPainter {
-  const ShapePainter({
-    required this.path,
-    required this.color,
-    this.rotation = 0,
-    this.ring,
-  });
-
-  final Path path;
-  final Color color;
-  final double rotation;
-  final BorderSide? ring;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas
-      ..save()
-      ..translate(size.width / 2, size.height / 2)
-      ..rotate(rotation)
-      ..scale(size.width, size.height)
-      ..translate(-0.5, -0.5)
-      ..drawPath(path, Paint()..color = color);
-    if (ring case final ring?) {
-      strokeUnitShape(canvas, path, size.width, ring);
-    }
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(ShapePainter oldDelegate) =>
-      oldDelegate.path != path ||
-      oldDelegate.color != color ||
-      oldDelegate.rotation != rotation ||
-      oldDelegate.ring != ring;
-}
-
-/// Strokes [side] along a unit-square [path] drawn at [extent], placing it by
-/// [BorderSide.strokeAlign] with a scale about the center rather than an offset.
-void strokeUnitShape(Canvas canvas, Path path, double extent, BorderSide side) {
-  final scale = 1 + side.width * side.strokeAlign / extent;
-  canvas
-    ..save()
-    ..translate(0.5, 0.5)
-    ..scale(scale)
-    ..translate(-0.5, -0.5)
-    ..drawPath(path, side.toPaint()..strokeWidth = side.width / extent / scale)
-    ..restore();
-}
-
-class DashboardSwitch extends StatelessWidget {
-  const DashboardSwitch({
-    super.key,
-    required this.value,
-    required this.onChanged,
-    this.semanticLabel,
-  });
-
-  final bool value;
-  final ValueChanged<bool>? onChanged;
-  final String? semanticLabel;
-
-  /// A switch lays out past its track, which would set every row's height.
-  static const trackWidth = Switch.trackWidth;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: trackWidth,
-      height: Switch.trackHeight,
-      child: OverflowBox(
-        maxWidth: double.infinity,
-        maxHeight: double.infinity,
-        child: Switch(
-          value: value,
-          onChanged: onChanged,
-          semanticLabel: semanticLabel,
         ),
       ),
     );
   }
 }
 
-/// A row holding one setting behind a switch: a cookie-6 icon container while
-/// it is on, a plain circle while it is off.
-class DashboardSwitchRow extends StatelessWidget {
-  const DashboardSwitchRow({
+/// A square switch: a 2 dp ink track whose knob crosses over and fills it
+/// while on, with its state spelled out beside it.
+class DashboardSwitch extends StatelessWidget {
+  const DashboardSwitch({
     super.key,
-    required this.glyph,
-    required this.title,
-    this.subtitle,
     required this.value,
     required this.onChanged,
-    required this.iconSize,
-    required this.padding,
-    required this.radius,
-    this.color,
-    this.onTap,
-    this.showIcon = true,
+    required this.semanticLabel,
+    this.showState = true,
   });
 
-  final Glyph glyph;
-  final String title;
-  final String? subtitle;
+  static const _trackWidth = 52.0;
+  static const _trackHeight = 28.0;
+  static const _knob = 16.0;
+  static const _gap = 14.0;
+
   final bool value;
   final ValueChanged<bool>? onChanged;
-  final double iconSize;
-  final EdgeInsetsGeometry padding;
-  final double radius;
-  final Color? color;
-  final VoidCallback? onTap;
-  final bool showIcon;
-
-  static const _gap = 12.0;
-
-  /// Whether each of [titles] fits beside the icon in rows [width] wide, so
-  /// sibling rows can drop their icons together before a title is cut short.
-  static bool iconFits(
-    BuildContext context, {
-    required double width,
-    required double iconSize,
-    required EdgeInsetsGeometry padding,
-    required Iterable<String> titles,
-  }) {
-    final style = DashboardText.rowTitle(context);
-    final room =
-        width -
-        padding.horizontal -
-        iconSize -
-        _gap * 2 -
-        DashboardSwitch.trackWidth;
-    return titles.every(
-      (title) =>
-          globalState.measure
-              .computeTextSize(Text(title, style: style))
-              .width <=
-          room,
-    );
-  }
+  final String semanticLabel;
+  final bool showState;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = context.colorScheme;
-    final colors = DashboardColors.of(context);
-    final glyphSize = iconSize * 0.5;
-    return DashboardBlock(
-      radius: radius,
-      color: color,
-      padding: padding,
-      onTap: onTap,
-      semanticLabel: title,
-      child: Row(
-        spacing: _gap,
-        children: [
-          if (showIcon)
-            AnimatedSwitcher(
-              duration: context.motionDuration(commonDuration),
-              child: value
-                  ? ShapeBadge(
-                      key: const ValueKey(true),
-                      shape: MaterialShapes.cookie6Sided,
-                      color: colorScheme.primary,
-                      size: iconSize,
-                      child: GlyphIcon(
-                        glyph,
-                        size: glyphSize,
-                        color: colorScheme.onPrimary,
-                      ),
-                    )
-                  : ShapeBadge(
-                      key: const ValueKey(false),
-                      shape: MaterialShapes.circle,
-                      color: colors.card,
-                      size: iconSize,
-                      child: GlyphIcon(
-                        glyph,
-                        size: glyphSize,
-                        color: colorScheme.onSurfaceVariant,
-                      ),
+    final ink = colorScheme.onSurface;
+    final page = DashboardColors.of(context).page;
+    final enabled = onChanged != null;
+    final appLocalizations = context.appLocalizations;
+    void flip() => onChanged?.call(!value);
+    final track = AnimatedContainer(
+      duration: context.motionDuration(commonDuration),
+      width: _trackWidth,
+      height: _trackHeight,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: value ? ink : Colors.transparent,
+        border: Border.all(color: ink, width: _rule),
+      ),
+      child: AnimatedAlign(
+        duration: context.motionDuration(commonDuration),
+        curve: Curves.easeOutCubic,
+        alignment: value
+            ? AlignmentDirectional.centerEnd
+            : AlignmentDirectional.centerStart,
+        child: SizedBox.square(
+          dimension: _knob,
+          child: ColoredBox(color: value ? page : ink),
+        ),
+      ),
+    );
+    return Semantics(
+      toggled: value,
+      enabled: enabled,
+      label: semanticLabel,
+      onTap: enabled ? flip : null,
+      excludeSemantics: true,
+      child: Opacity(
+        opacity: enabled ? 1 : 0.38,
+        child: FocusRing(
+          shape: AppShape.none,
+          child: InkWell(
+            customBorder: AppShape.none,
+            onTap: enabled ? flip : null,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: _controlHeight),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: _gap,
+                children: [
+                  track,
+                  if (showState)
+                    Text(
+                      value
+                          ? appLocalizations.switchOn
+                          : appLocalizations.switchOff,
+                      maxLines: 1,
+                      style: DashboardText.value(context),
                     ),
-            ),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: DashboardText.rowTitle(context),
-                ),
-                if (subtitle case final subtitle?)
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: DashboardText.label(context),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
-          DashboardSwitch(
-            value: value,
-            onChanged: onChanged,
-            semanticLabel: title,
+        ),
+      ),
+    );
+  }
+}
+
+/// A setting's name with its switch at the end, for a phone's rows.
+class DashboardSwitchRow extends StatelessWidget {
+  const DashboardSwitchRow({
+    super.key,
+    required this.title,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String title;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      spacing: 12,
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: DashboardText.value(context),
+          ),
+        ),
+        DashboardSwitch(
+          value: value,
+          onChanged: onChanged,
+          semanticLabel: title,
+        ),
+      ],
+    );
+  }
+}
+
+/// A label at the start of a row and its value at the end.
+class DashboardDetailRow extends StatelessWidget {
+  const DashboardDetailRow({
+    super.key,
+    required this.label,
+    required this.value,
+    this.tooltip,
+    this.onTap,
+  });
+
+  final String label;
+  final String value;
+  final String? tooltip;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final row = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 32),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        spacing: 12,
+        children: [
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: DashboardText.muted(context),
+            ),
+          ),
+          Flexible(
+            child: Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.end,
+              style: DashboardText.value(context),
+            ),
           ),
         ],
       ),
     );
-  }
-}
-
-/// The last [height] dp of a list that runs past its card fade out instead of
-/// showing a scroll bar.
-class DashboardFadeOut extends StatelessWidget {
-  const DashboardFadeOut({super.key, required this.child});
-
-  static const height = 44.0;
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return ShaderMask(
-      blendMode: BlendMode.dstIn,
-      shaderCallback: (bounds) {
-        final stop = bounds.height <= 0
-            ? 1.0
-            : ((bounds.height - height) / bounds.height).clamp(0.0, 1.0);
-        return LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: const [Colors.black, Colors.black, Colors.transparent],
-          stops: [0, stop, 1],
-        ).createShader(bounds);
-      },
-      child: ScrollConfiguration(
-        behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-        child: child,
-      ),
-    );
-  }
-}
-
-class DashboardIconButton extends StatelessWidget {
-  const DashboardIconButton({
-    super.key,
-    required this.glyph,
-    required this.tooltip,
-    required this.onPressed,
-  });
-
-  static const size = 32.0;
-  static const glyphSize = 18.0;
-
-  final Glyph glyph;
-  final String tooltip;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    // A 24 tall card header would otherwise squeeze the circle into a pill.
-    return SizedBox(
-      width: size,
-      child: OverflowBox(
-        fit: OverflowBoxFit.deferToChild,
-        minHeight: size,
-        maxHeight: size,
-        child: IconButton(
-          tooltip: tooltip,
-          padding: EdgeInsets.zero,
-          iconSize: glyphSize,
-          style: ButtonStyle.from(
-            minimumSize: const Size.square(size),
-            fixedSize: const Size.square(size),
-            tapTargetSize: TapTargetSize.shrinkWrap,
-            foregroundColor: context.colorScheme.onSurfaceVariant,
-          ),
-          onPressed: onPressed,
-          icon: GlyphIcon(glyph, size: glyphSize),
+    final onTap = this.onTap;
+    if (onTap == null) {
+      return Semantics(label: label, value: value, child: row);
+    }
+    return Semantics(
+      button: true,
+      label: label,
+      value: value,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: Tooltip(
+        message: tooltip ?? label,
+        excludeFromSemantics: true,
+        child: FocusRing(
+          shape: AppShape.none,
+          child: InkWell(customBorder: AppShape.none, onTap: onTap, child: row),
         ),
       ),
     );

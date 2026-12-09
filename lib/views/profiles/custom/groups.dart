@@ -10,13 +10,12 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/foundation.dart' show listEquals;
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'icon.dart';
 import 'members.dart';
+import 'quick_edit.dart';
 
 const _defaultEmptyFallback = 'COMPATIBLE';
 
@@ -138,7 +137,7 @@ enum _GroupOption {
   };
 }
 
-double get _groupRowExtent => globalState.measure.listTwoLineRowHeight();
+double get _groupRowExtent => globalState.measure.listTwoLineRowHeight;
 
 /// Keeps the actions on the groups in their own header, off the page bar,
 /// which belongs to the whole profile.
@@ -241,15 +240,15 @@ class _CustomProxyGroupsSectionState
     });
   }
 
-  List<PopupMenuItem> _menuItems(ProxyGroup proxyGroup) {
+  List<CommonPopupMenuItem> _menuItems(ProxyGroup proxyGroup) {
     final appLocalizations = context.appLocalizations;
     return [
-      PopupMenuItem(
+      CommonPopupMenuItem(
         glyph: AppGlyphs.copy,
         label: appLocalizations.copy,
         onPressed: () => _handleDuplicate({proxyGroup.id}),
       ),
-      PopupMenuItem(
+      CommonPopupMenuItem(
         glyph: AppGlyphs.delete,
         label: appLocalizations.delete,
         danger: true,
@@ -300,41 +299,27 @@ class _CustomProxyGroupsSectionState
     final selected = _selected.intersection(ids);
     Widget itemAt(int index) {
       final proxyGroup = proxyGroups![index];
-      final position = ItemPosition.get(index, proxyGroups.length);
-      final isEditing = selected.isNotEmpty;
-      final isSelected = selected.contains(proxyGroup.id);
-      return MemoBuilder(
+      return SortableItem(
         key: ValueKey(proxyGroup.id),
-        inputs: [
-          widget,
-          appLocalizations,
-          proxyGroup,
-          index,
-          position,
-          isEditing,
-          isSelected,
-        ],
-        builder: (_) => SortableItem(
-          index: index,
-          child: ContextMenuRegion(
-            menuItems: isEditing ? null : _menuItems(proxyGroup),
-            child: ItemPositionProvider(
-              position: position,
-              child: _ProxyGroupItem(
-                profileId: widget.profileId,
-                proxyGroup: proxyGroup,
-                isEditing: isEditing,
-                isSelected: isSelected,
-                onSelected: () => _handleToggleSelected(proxyGroup.id),
-                onPressed: () => _handleAddOrUpdate(proxyGroup: proxyGroup),
-              ),
+        index: index,
+        child: ContextMenuRegion(
+          menuItems: selected.isEmpty ? _menuItems(proxyGroup) : null,
+          child: ItemPositionProvider(
+            position: ItemPosition.get(index, proxyGroups.length),
+            child: _ProxyGroupItem(
+              profileId: widget.profileId,
+              proxyGroup: proxyGroup,
+              isEditing: selected.isNotEmpty,
+              isSelected: selected.contains(proxyGroup.id),
+              onSelected: () => _handleToggleSelected(proxyGroup.id),
+              onPressed: () => _handleAddOrUpdate(proxyGroup: proxyGroup),
             ),
           ),
         ),
       );
     }
 
-    return PopGuard(
+    return CommonPopScope(
       onPop: selected.isEmpty && !_sorting
           ? null
           : (_) {
@@ -360,14 +345,11 @@ class _CustomProxyGroupsSectionState
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 24),
-                  child: NullStatus(
-                    label: appLocalizations.proxyGroupEmpty,
-                    illustration: NullStatusIllustration.data,
-                  ),
+                  child: NullStatus(label: appLocalizations.proxyGroupEmpty),
                 ),
               )
             else if (proxyGroups != null)
-              SliverPrismReorderableList(
+              SliverReorderableList(
                 itemBuilder: (_, index) => itemAt(index),
                 itemCount: proxyGroups.length,
                 itemExtent: _groupRowExtent,
@@ -414,10 +396,7 @@ class _ProxyGroupItem extends ConsumerWidget {
       invalid: issues.isNotEmpty,
       isSelected: isSelected,
       onPressed: isEditing ? onSelected : onPressed,
-      contentPadding: EdgeInsetsDirectional.only(
-        start: context.listInsets.leading,
-        end: context.listInsets.trailing - Checkbox.edgeInset,
-      ),
+      contentPadding: const EdgeInsets.only(left: 16),
       leading: SizedBox.square(
         dimension: 32,
         child: IconTheme.merge(
@@ -441,7 +420,7 @@ class _ProxyGroupItem extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           if (issues.isNotEmpty) CustomIssueButton(issues: issues),
-          Checkbox(
+          CommonCheckBox(
             value: isSelected,
             isCircle: true,
             onChanged: (_) => onSelected(),
@@ -472,14 +451,14 @@ List<String> _filtersOf(ProxyGroup group) => [
 
 List<CustomIssue> _filterIssues(
   AppLocalizations appLocalizations,
-  Map<int, String> issues,
+  List<String> errors,
 ) => [
   for (final (index, title) in [
     appLocalizations.filter,
     appLocalizations.excludeFilter,
   ].indexed)
-    if (issues[index] case final issue?)
-      CustomIssue.invalidFilter(title, issue),
+    if (errors[index].isNotEmpty)
+      CustomIssue.invalidFilter(title, errors[index]),
 ];
 
 Future<bool> _handleSaveProxyGroup(BuildContext context, WidgetRef ref) async {
@@ -490,9 +469,11 @@ Future<bool> _handleSaveProxyGroup(BuildContext context, WidgetRef ref) async {
   if (profileData == null) {
     return false;
   }
-  final issues = ProxyGroupIssueCheck.once(proxyGroup, profileData);
+  final blocking = proxyGroupIssues(
+    proxyGroup,
+    profileData,
+  ).where(_blocksSave).toList();
   final filterErrors = await checkFilters(ref, _filtersOf(proxyGroup));
-  final blocking = (await issues).where(_blocksSave).toList();
   if (!context.mounted) {
     return false;
   }
@@ -547,9 +528,7 @@ class _EditProxyGroupViewState extends ConsumerState<EditProxyGroupView> {
   bool _saving = false;
   Timer? _filterTimer;
   int _filterRequest = 0;
-  Map<int, String> _filterErrors = const {};
-  late final _issueCheck = ProxyGroupIssueCheck(_handleGroupIssues);
-  List<CustomIssue> _groupIssues = const [];
+  List<String> _filterErrors = const ['', ''];
 
   @override
   void initState() {
@@ -562,50 +541,12 @@ class _EditProxyGroupViewState extends ConsumerState<EditProxyGroupView> {
       (_, _) => _scheduleFilterCheck(),
       fireImmediately: true,
     );
-    final profileId = context
-        .getInheritedWidgetOfExactType<ProfileIdProvider>()!
-        .profileId;
-    final profileData = customProfileDataProvider(profileId);
-    ref.listenManual(proxyGroupProvider, (_, _) => _checkGroup(profileData));
-    ref.listenManual(profileData, (_, _) => _checkGroup(profileData));
-    _checkGroup(profileData);
   }
 
   @override
   void dispose() {
     _filterTimer?.cancel();
-    _issueCheck.cancel();
     super.dispose();
-  }
-
-  void _checkGroup(ProviderListenable<CustomProfileData?> profileData) {
-    final data = ref.read(profileData);
-    if (data == null) {
-      _issueCheck.cancel();
-      _handleGroupIssues(const []);
-      return;
-    }
-    _issueCheck.run(ref.read(proxyGroupProvider), data);
-  }
-
-  void _handleGroupIssues(List<CustomIssue> issues) {
-    if (!mounted || listEquals(issues, _groupIssues)) {
-      return;
-    }
-    final scheduler = SchedulerBinding.instance;
-    if (scheduler.schedulerPhase != SchedulerPhase.persistentCallbacks) {
-      setState(() {
-        _groupIssues = issues;
-      });
-      return;
-    }
-    // Reached from a provider read inside another widget's build.
-    _groupIssues = issues;
-    scheduler.addPostFrameCallback((_) {
-      if (mounted) {
-        setState(() {});
-      }
-    });
   }
 
   void _scheduleFilterCheck() {
@@ -613,9 +554,9 @@ class _EditProxyGroupViewState extends ConsumerState<EditProxyGroupView> {
     final request = ++_filterRequest;
     final filters = _filtersOf(ref.read(proxyGroupProvider));
     if (filters.every((filter) => filter.isEmpty)) {
-      if (_filterErrors.isNotEmpty) {
+      if (_filterErrors.any((error) => error.isNotEmpty)) {
         setState(() {
-          _filterErrors = const {};
+          _filterErrors = const ['', ''];
         });
       }
       return;
@@ -626,7 +567,7 @@ class _EditProxyGroupViewState extends ConsumerState<EditProxyGroupView> {
         return;
       }
       setState(() {
-        _filterErrors = errors ?? const {};
+        _filterErrors = errors ?? const ['', ''];
       });
     });
   }
@@ -886,7 +827,7 @@ class _EditProxyGroupViewState extends ConsumerState<EditProxyGroupView> {
       title: context.appLocalizations.hashByInUser,
       leading: leading,
       onPressed: handleChangeHashKey,
-      trailing: Switch(
+      trailing: CommonSwitch(
         value: value,
         onChanged: (_) {
           handleChangeHashKey();
@@ -1015,7 +956,7 @@ class _EditProxyGroupViewState extends ConsumerState<EditProxyGroupView> {
       title: appLocalizations.hideFromList,
       leading: leading,
       onPressed: handleChangeHidden,
-      trailing: Switch(
+      trailing: CommonSwitch(
         value: hidden ?? false,
         onChanged: (_) {
           handleChangeHidden();
@@ -1038,7 +979,7 @@ class _EditProxyGroupViewState extends ConsumerState<EditProxyGroupView> {
       title: appLocalizations.testWhenUsed,
       leading: leading,
       onPressed: handleChangeLazy,
-      trailing: Switch(
+      trailing: CommonSwitch(
         value: value,
         onChanged: (_) {
           handleChangeLazy();
@@ -1061,7 +1002,7 @@ class _EditProxyGroupViewState extends ConsumerState<EditProxyGroupView> {
       title: appLocalizations.disableUDP,
       leading: leading,
       onPressed: handleChangeDisableUDP,
-      trailing: Switch(
+      trailing: CommonSwitch(
         value: disableUDP ?? false,
         onChanged: (_) {
           handleChangeDisableUDP();
@@ -1146,7 +1087,7 @@ class _EditProxyGroupViewState extends ConsumerState<EditProxyGroupView> {
 
   Future<void> _handleQuickEdit() {
     final group = ref.read(proxyGroupProvider);
-    return showQuickEdit(
+    return showCustomQuickEdit(
       context,
       title: group.name.isEmpty
           ? context.appLocalizations.quickEdit
@@ -1374,9 +1315,20 @@ class _EditProxyGroupViewState extends ConsumerState<EditProxyGroupView> {
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
     final profileId = ProfileIdProvider.of(context)!.profileId;
+    final profileData = ref.watch(customProfileDataProvider(profileId));
     final showIncomplete = !_isNew || _submitted;
     final issues = [
-      ..._groupIssues,
+      ...ref
+          .watch(
+            proxyGroupProvider.select(
+              (state) => SelectValue(
+                profileData == null
+                    ? const <CustomIssue>[]
+                    : proxyGroupIssues(state, profileData),
+              ),
+            ),
+          )
+          .value,
       ..._filterIssues(appLocalizations, _filterErrors),
     ].where((issue) => showIncomplete || !issue.isIncomplete).toList();
     final nameInvalid = issues.any(
@@ -1388,7 +1340,7 @@ class _EditProxyGroupViewState extends ConsumerState<EditProxyGroupView> {
     final emptyFallbackIssues = issues
         .whereType<InvalidEmptyFallbackIssue>()
         .toList();
-    return Scaffold(
+    return CommonScaffold(
       iconActions: [
         customQuickEditAction(context, onPressed: _handleQuickEdit),
       ],
@@ -1398,7 +1350,7 @@ class _EditProxyGroupViewState extends ConsumerState<EditProxyGroupView> {
         slivers: [
           SliverCustomIssuesBanner(issues: issues),
           SliverPadding(
-            padding: context.listInsets.page(),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             sliver: SliverList.list(
               children: [
                 generateSection(
@@ -1415,14 +1367,14 @@ class _EditProxyGroupViewState extends ConsumerState<EditProxyGroupView> {
               ],
             ),
           ),
-          SliverPadding(
-            padding: context.listInsets.page(),
-            sliver: const ProxyGroupMembersSliver(),
+          const SliverPadding(
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            sliver: ProxyGroupMembersSliver(),
           ),
           SliverPadding(
-            padding: context.listInsets.page().copyWith(
-              bottom: 20 + context.bottomInset,
-            ),
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16,
+            ).copyWith(bottom: 20 + context.bottomInset),
             sliver: SliverList.list(
               children: [
                 _buildOptions(emptyFallbackIssues: emptyFallbackIssues),

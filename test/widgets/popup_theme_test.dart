@@ -1,21 +1,22 @@
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/ui/ui.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_app.dart';
 
 ThemeData _theme(Brightness brightness) {
   final colorScheme = ColorScheme.fromSeed(
-    seedColor: const Color(0xFF2196F3),
+    seedColor: Colors.blue,
     brightness: brightness,
   );
   return ThemeData(
     colorScheme: colorScheme,
-    elevatedColorScheme: brightness == Brightness.dark
-        ? colorScheme.elevated
-        : null,
+    extensions: [
+      if (brightness == Brightness.dark)
+        ElevatedColorScheme(colorScheme.elevated),
+    ],
   );
 }
 
@@ -42,7 +43,7 @@ Future<ValueNotifier<ThemeMode>> _pumpPage(
           theme: _theme(Brightness.light),
           darkTheme: _theme(Brightness.dark),
           themeMode: themeMode,
-          child: Scaffold(
+          child: CommonScaffold(
             title: 'Page',
             body: Builder(builder: body),
           ),
@@ -55,12 +56,13 @@ Future<ValueNotifier<ThemeMode>> _pumpPage(
 
 void main() {
   late PopupOpen open;
-  final popupBox = PopupAnchor(
+  final popupBox = CommonPopupBox(
     targetBuilder: (value) {
       open = value;
       return const SizedBox(width: 40, height: 40);
     },
-    popupBuilder: (_) => const PopupMenu(items: [PopupMenuItem(label: 'item')]),
+    popupBuilder: (_) =>
+        const CommonPopupMenu(items: [CommonPopupMenuItem(label: 'item')]),
   );
 
   Color fillOf(WidgetTester tester) =>
@@ -103,7 +105,7 @@ void main() {
     mode.value = ThemeMode.dark;
     await tester.pumpAndSettle();
 
-    final elevated = dark.elevatedColorScheme!;
+    final elevated = dark.extension<ElevatedColorScheme>()!.colorScheme;
     expect(_floatingFill(elevated), isNot(_floatingFill(dark.colorScheme)));
     expect(fillOf(tester), _floatingFill(elevated));
   });

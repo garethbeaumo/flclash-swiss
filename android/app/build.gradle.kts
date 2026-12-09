@@ -22,6 +22,10 @@ val hasReleaseSigning = releaseStoreFile.exists() &&
     releaseKeyAlias != null &&
     releaseKeyPassword != null
 
+if (providers.gradleProperty("requireReleaseSigning").orNull == "true" && !hasReleaseSigning) {
+    throw GradleException("Stable Android packages require app/keystore.jks and release signing credentials in local.properties")
+}
+
 android {
     namespace = "com.follow.clash"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -83,7 +87,6 @@ android {
     sourceSets {
         // Unit tests live under android/tests/ instead of each module's src/test.
         getByName("test").java.setSrcDirs(listOf("../tests/app"))
-        getByName("test").kotlin.setSrcDirs(listOf("../tests/app"))
     }
 }
 

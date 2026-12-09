@@ -1,18 +1,18 @@
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/l10n/l10n.dart';
+import 'package:fl_clash/manager/status_manager.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/ui/ui.dart';
 import 'package:fl_clash/views/disclaimer.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/glyph_finders.dart';
 import '../helpers/test_app.dart';
-import '../helpers/host_scaffold.dart';
 
 Future<ProviderContainer> _pumpHost(
   WidgetTester tester, {
@@ -33,10 +33,12 @@ Future<ProviderContainer> _pumpHost(
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
-      child: TestApp(
-        remoteFocus: remote,
-        homeBuilder: homeBuilder ?? (child) => child,
-        child: const HostScaffold(body: SizedBox.shrink()),
+      child: RemoteFocusAdapter(
+        enabled: remote,
+        child: TestApp(
+          homeBuilder: homeBuilder ?? (child) => child,
+          child: const Scaffold(body: SizedBox.shrink()),
+        ),
       ),
     ),
   );
@@ -73,9 +75,9 @@ Future<void> _agreeAndRestate(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-/// [PrismApp] mounts the [BannerHost] above its navigator, so
-/// [Dialogs.showBanner] can reach it from `navigatorKey.currentContext`.
-Future<void> _pumpBannerHost(WidgetTester tester) async {
+/// The real manager stack mounts [StatusManager] above the app navigator, so
+/// [Dialogs.showNotifier] can reach it from `navigatorKey.currentContext`.
+Future<void> _pumpStatusManagerHost(WidgetTester tester) async {
   tester.view.physicalSize = const Size(1000, 800);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -91,14 +93,15 @@ Future<void> _pumpBannerHost(WidgetTester tester) async {
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
-      child: PrismApp(
+      child: MaterialApp(
         navigatorKey: globalState.navigatorKey,
-        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: const [AppLocalizations.delegate],
+        supportedLocales: AppLocalizations.delegate.supportedLocales,
         builder: (context, child) {
-          globalState.measure = MeasureScope.of(context);
-          return child!;
+          globalState.measure = Measure.of(context, 1);
+          return StatusManager(child: child!);
         },
-        home: const HostScaffold(body: SizedBox.shrink()),
+        home: const Scaffold(body: SizedBox.shrink()),
       ),
     ),
   );
@@ -514,26 +517,25 @@ void main() {
     expect(find.text('Exit'), findsNothing);
   });
 
-  testWidgets(
-    'showBanner delivers text through the banner host PrismApp mounts',
-    (tester) async {
-      await _pumpBannerHost(tester);
-
-      dialogs.showBanner('something happened');
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      expect(find.text('something happened'), findsOneWidget);
-      expect(tester.takeException(), null);
-    },
-  );
-
-  testWidgets('showBanner drops empty text before reaching the host', (
+  testWidgets('showNotifier delivers text through the StatusManager host', (
     tester,
   ) async {
-    await _pumpBannerHost(tester);
+    await _pumpStatusManagerHost(tester);
 
-    dialogs.showBanner('');
+    dialogs.showNotifier('something happened');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('something happened'), findsOneWidget);
+    expect(tester.takeException(), null);
+  });
+
+  testWidgets('showNotifier drops empty text before reaching the host', (
+    tester,
+  ) async {
+    await _pumpStatusManagerHost(tester);
+
+    dialogs.showNotifier('');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
@@ -541,21 +543,12 @@ void main() {
     expect(tester.takeException(), null);
   });
 
-  testWidgets('showBanner is inert without a BannerHost ancestor', (
+  testWidgets('showNotifier is inert without a StatusManager ancestor', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      WidgetsApp(
-        navigatorKey: globalState.navigatorKey,
-        color: const Color(0xFF000000),
-        onGenerateRoute: (settings) => CardPageRoute<void>(
-          settings: settings,
-          builder: (_) => const SizedBox.shrink(),
-        ),
-      ),
-    );
+    await _pumpHost(tester);
 
-    dialogs.showBanner('no host listening');
+    dialogs.showNotifier('no host listening');
     await tester.pumpAndSettle();
 
     expect(find.text('no host listening'), findsNothing);

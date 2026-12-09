@@ -250,8 +250,12 @@ class ClashProvidersAction extends _$ClashProvidersAction {
       return;
     }
     try {
-      await _core.updateExternalProvider(provider.label);
-      return;
+      final message = await _core.updateExternalProvider(
+        providerName: provider.label,
+      );
+      if (message.isEmpty) {
+        return;
+      }
     } catch (error) {
       commonPrint.log(
         'reload ${provider.label} failed: $error',

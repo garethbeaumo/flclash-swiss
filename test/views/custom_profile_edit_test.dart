@@ -3,13 +3,14 @@ import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/interface.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/form/form.dart';
+import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/profiles/custom/groups.dart';
 import 'package:fl_clash/views/profiles/custom/members.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -131,7 +132,7 @@ Finder _bannerText(String text) => find.descendant(
 );
 
 Future<void> _dismissSaveBlocked(WidgetTester tester, String reason) async {
-  final dialog = find.byType(AlertDialog);
+  final dialog = find.byType(CommonDialog);
   expect(
     find.descendant(
       of: dialog,
@@ -153,7 +154,7 @@ void main() {
   late _MockCore core;
 
   setUpAll(() async {
-    loadAppLocalizations(const Locale('en'));
+    await AppLocalizations.load(const Locale('en'));
     registerFallbackValue(<String>[]);
   });
 
@@ -169,11 +170,11 @@ void main() {
     ).copyWith(id: 2);
     core = _MockCore();
     when(() => core.validateFilters(any())).thenAnswer(
-      (invocation) async => {
-        for (final (index, filter)
-            in (invocation.positionalArguments.single as List<String>).indexed)
-          if (filter.contains('(')) index: 'missing closing )',
-      },
+      (invocation) async => [
+        for (final filter
+            in invocation.positionalArguments.single as List<String>)
+          filter.contains('(') ? 'missing closing )' : '',
+      ],
     );
     final built = ProviderContainer(
       overrides: [
@@ -320,7 +321,7 @@ void main() {
       );
 
       await pumpEditView(tester, const EditProxyGroupView());
-      final list = find.byType(SliverPrismReorderableList);
+      final list = find.byType(SuperSliverReorderableList);
       Future<void> move(int from, int to) async {
         tester.widget<SliverReorderableList>(list).onReorderItem!(from, to);
         await tester.pump();
@@ -413,7 +414,7 @@ void main() {
 
       tester
           .widget<SliverReorderableList>(
-            find.byType(SliverPrismReorderableList),
+            find.byType(SuperSliverReorderableList),
           )
           .onReorderItem!(2, 1);
       await tester.pump();
@@ -448,16 +449,14 @@ void main() {
       await tester.tap(
         find.descendant(
           of: picker,
-          matching: find.textContaining(
-            RegExp('^${RegExp.escape(l.filters)} \\d+\$'),
-          ),
+          matching: find.textContaining('${l.filters} ('),
         ),
       );
       await tester.pumpAndSettle();
       for (final header in [
-        '${l.basicStrategy} 5',
-        '${l.localProxies} 1',
-        '${l.proxyProviders} 1',
+        '${l.basicStrategy} (5)',
+        '${l.localProxies} (1)',
+        '${l.proxyProviders} (1)',
       ]) {
         await tester.tap(offered(header));
         await tester.pumpAndSettle();
@@ -521,7 +520,7 @@ void main() {
       Finder offered(String name) =>
           find.descendant(of: picker, matching: find.text(name));
       Finder listed(String name) => find.descendant(
-        of: find.byType(SliverPrismReorderableList),
+        of: find.byType(SuperSliverReorderableList),
         matching: find.text(name),
       );
 
@@ -530,7 +529,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text(l.addNodes));
       await tester.pumpAndSettle();
-      for (final header in ['${l.autoInclude} 2', '${l.proxyProviders} 1']) {
+      for (final header in [
+        '${l.autoInclude} (2)',
+        '${l.proxyProviders} (1)',
+      ]) {
         await tester.tap(offered(header));
         await tester.pumpAndSettle();
       }
@@ -554,16 +556,14 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text(l.addNodes));
       await tester.pumpAndSettle();
-      await tester.tap(offered('${l.localProxies} 1'));
+      await tester.tap(offered('${l.localProxies} (1)'));
       await tester.pumpAndSettle();
       expect(offered('Home'), findsOneWidget);
       for (final section in [l.autoInclude, l.proxyProviders]) {
         expect(
           find.descendant(
             of: picker,
-            matching: find.textContaining(
-              RegExp('^${RegExp.escape(section)} \\d+\$'),
-            ),
+            matching: find.textContaining('$section ('),
           ),
           findsNothing,
         );
@@ -600,9 +600,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: picker,
-          matching: find.textContaining(
-            RegExp('^${RegExp.escape(l.excludeFilter)} \\d+\$'),
-          ),
+          matching: find.textContaining('${l.excludeFilter} ('),
         ),
       );
       await tester.pumpAndSettle();
@@ -627,14 +625,14 @@ void main() {
       expect(group.filter, isNull);
       expect(
         find.descendant(
-          of: find.byType(SliverPrismReorderableList),
+          of: find.byType(SuperSliverReorderableList),
           matching: find.text(_remainingTraffic.label),
         ),
         findsOneWidget,
       );
       expect(
         find.descendant(
-          of: find.byType(SliverPrismReorderableList),
+          of: find.byType(SuperSliverReorderableList),
           matching: find.text(l.excludeFilter),
         ),
         findsOneWidget,
@@ -657,7 +655,7 @@ void main() {
       tester,
       const CustomScrollView(slivers: [ProxyProviderFiltersSliver()]),
     );
-    final list = find.byType(SliverPrismReorderableList);
+    final list = find.byType(SuperSliverReorderableList);
     Future<void> move(int from, int to) async {
       tester.widget<SliverReorderableList>(list).onReorderItem!(from, to);
       await tester.pump();
@@ -732,7 +730,7 @@ void main() {
       await tester.pumpAndSettle();
       await _dismissSaveBlocked(tester, l.customIssueNoProxySource);
 
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(CommonDialog), findsNothing);
       expect(find.byType(EditProxyGroupView), findsOneWidget);
       expect(_bannerText(l.customIssueNoProxySource), findsOneWidget);
     });
@@ -877,10 +875,10 @@ void main() {
       await pumpGroupSheet(tester);
       await _addOption(tester, currentAppLocalizations.testWhenUsed);
 
-      final lazy = tester.widget<Switch>(
+      final lazy = tester.widget<CommonSwitch>(
         find.descendant(
           of: _rowOf(currentAppLocalizations.testWhenUsed),
-          matching: find.byType(Switch),
+          matching: find.byType(CommonSwitch),
         ),
       );
       expect(lazy.value, isTrue);

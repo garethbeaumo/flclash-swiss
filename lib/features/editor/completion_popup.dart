@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:code_forge/code_forge.dart' show CodeForgeSuggestionDetails;
 import 'package:fl_clash/ui/ui.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 
 const _suggestionInset = 8.0;
 const _suggestionItemGap = 4.0;
@@ -115,15 +115,18 @@ class _EditorCompletionPopupState extends State<EditorCompletionPopup> {
     final detail = suggestion.detail;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: _suggestionItemGap / 2),
-      child: PressRegion(
+      child: InkWell(
         canRequestFocus: false,
-        shape: _suggestionItemShape,
-        fill: selected ? colorScheme.primaryContainer : null,
-        overlay: PressRegion.pressOverlay,
+        customBorder: _suggestionItemShape,
+        splashColor: Colors.transparent,
         onTap: () => widget.details.onAccept(index),
-        child: Padding(
+        child: Ink(
           padding: const EdgeInsets.symmetric(
             horizontal: _suggestionItemPadding,
+          ),
+          decoration: ShapeDecoration(
+            color: selected ? colorScheme.primaryContainer : null,
+            shape: _suggestionItemShape,
           ),
           child: Row(
             children: [
@@ -175,7 +178,8 @@ class _EditorCompletionPopupState extends State<EditorCompletionPopup> {
             .clamp(math.min(_suggestionMinWidth, maxWidth), maxWidth)
             .toDouble();
         final rowWidth = math.max(0.0, width - _itemInset * 2);
-        return Surface(
+        return Material(
+          type: MaterialType.card,
           elevation: 8,
           color: SurfaceLevel.floatingOf(
             context.colorScheme,

@@ -1,9 +1,11 @@
 import 'package:fl_clash/common/app_localizations.dart';
+import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/providers/app.dart';
-import 'package:fl_clash/ui/null_status_illustration.dart';
-import 'package:flutter/widgets.dart';
+import 'package:fl_clash/ui/null_status.dart';
+import 'package:fl_clash/ui/paged_sheet.dart';
+import 'package:fl_clash/ui/sheet.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prism_ui/prism_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_app.dart';
 
@@ -23,17 +25,17 @@ Widget _switcher({
     isSearching: isSearching,
     loadingStatus: loadingLabel == null
         ? null
-        : NullStatus(
-            label: loadingLabel,
-            illustration: NullStatusIllustration.data,
-          ),
-    nullStatus: NullStatus(
-      label: label,
-      illustration: NullStatusIllustration.data,
-    ),
+        : NullStatus(label: loadingLabel),
+    nullStatus: NullStatus(label: label),
     child: const Text('content', key: ValueKey('content')),
   );
-  return HostApp(
+  return MaterialApp(
+    localizationsDelegates: const [
+      AppLocalizations.delegate,
+      AppUiLocalizations.delegate,
+      ...GlobalMaterialLocalizations.delegates,
+    ],
+    supportedLocales: AppLocalizations.delegate.supportedLocales,
     home: mediaQuery == null
         ? switcher
         : MediaQuery(data: mediaQuery, child: switcher),
@@ -44,13 +46,13 @@ void main() {
   testWidgets('renders every semantic illustration', (tester) async {
     for (final illustration in NullStatusIllustration.values) {
       await tester.pumpWidget(
-        HostApp(
+        MaterialApp(
           home: NullStatus(label: 'Nothing here', illustration: illustration),
         ),
       );
       await tester.pumpAndSettle();
 
-      final background = find.byKey(ValueKey<Illustration>(illustration));
+      final background = find.byKey(ValueKey(illustration));
       expect(background, findsOneWidget);
       expect(tester.getSize(background), const Size.square(160));
       expect(tester.takeException(), isNull);
@@ -62,26 +64,19 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      const HostApp(
-        home: NullStatus(
-          label: 'Nothing here',
-          illustration: NullStatusIllustration.data,
-        ),
-      ),
+      const MaterialApp(home: NullStatus(label: 'Nothing here')),
     );
     await tester.pumpAndSettle();
 
     expect(
-      tester.getSize(
-        find.byKey(const ValueKey<Illustration>(NullStatusIllustration.data)),
-      ),
+      tester.getSize(find.byKey(const ValueKey(NullStatusIllustration.data))),
       const Size.square(120),
     );
   });
 
   testWidgets('scrolls instead of overflowing a short box', (tester) async {
     await tester.pumpWidget(
-      HostApp(
+      MaterialApp(
         home: Center(
           child: SizedBox(
             width: 300,
@@ -93,7 +88,6 @@ void main() {
                 onPressed: () {},
                 child: const Text('Retry'),
               ),
-              illustration: NullStatusIllustration.data,
             ),
           ),
         ),
@@ -107,14 +101,21 @@ void main() {
     expect(find.text('Retry').hitTestable(), findsOneWidget);
   });
 
+  testWidgets('keeps data as the default illustration', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: NullStatus(label: 'Nothing here')),
+    );
+
+    expect(
+      find.byKey(const ValueKey(NullStatusIllustration.data)),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('staggers its entrance when shown on its own', (tester) async {
     await tester.pumpWidget(
-      const HostApp(
-        home: NullStatus(
-          label: 'Nothing here',
-          action: Text('Retry'),
-          illustration: NullStatusIllustration.data,
-        ),
+      const MaterialApp(
+        home: NullStatus(label: 'Nothing here', action: Text('Retry')),
       ),
     );
 
@@ -154,15 +155,12 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      HostApp(
+      MaterialApp(
         home: Builder(
           builder: (context) => TextButton(
             onPressed: () => Navigator.of(context).push(
-              HostPageRoute<void>(
-                builder: (_) => const NullStatus(
-                  label: 'Nothing here',
-                  illustration: NullStatusIllustration.data,
-                ),
+              MaterialPageRoute<void>(
+                builder: (_) => const NullStatus(label: 'Nothing here'),
               ),
             ),
             child: const Text('open'),
@@ -199,10 +197,7 @@ void main() {
               context: context,
               props: nestedPagedSheetProps,
               builder: (_) => NestedPagedSheet(
-                builder: (_) => const NullStatus(
-                  label: 'Nothing here',
-                  illustration: NullStatusIllustration.data,
-                ),
+                builder: (_) => const NullStatus(label: 'Nothing here'),
               ),
             ),
             child: const Text('open'),
@@ -228,14 +223,10 @@ void main() {
 
   testWidgets('skips the entrance fade under reduced motion', (tester) async {
     await tester.pumpWidget(
-      const HostApp(
+      const MaterialApp(
         home: MediaQuery(
           data: _reducedMotion,
-          child: NullStatus(
-            label: 'Nothing here',
-            action: Text('Retry'),
-            illustration: NullStatusIllustration.data,
-          ),
+          child: NullStatus(label: 'Nothing here', action: Text('Retry')),
         ),
       ),
     );
@@ -261,7 +252,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     expect(find.text('Nothing here'), findsOneWidget);
     expect(find.byKey(const ValueKey('content')), findsOneWidget);
-    expect(find.byType(ScaleTransition), findsOneWidget);
+    expect(find.byType(ScaleTransition), findsNWidgets(2));
 
     await tester.pumpAndSettle();
     expect(find.text('Nothing here'), findsNothing);
@@ -269,12 +260,33 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a first load shows its loading status at once', (tester) async {
+  testWidgets('a first load done within a route transition shows no status', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       _switcher(isEmpty: true, isLoading: true, loadingLabel: 'Loading'),
     );
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byType(NullStatus), findsNothing);
+
+    await tester.pumpWidget(_switcher(isEmpty: false, loadingLabel: 'Loading'));
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(find.byType(NullStatus), findsNothing);
+    expect(find.byKey(const ValueKey('content')), findsOneWidget);
+  });
+
+  testWidgets('a first load that outlasts a route transition shows its '
+      'loading status until the content arrives', (tester) async {
+    await tester.pumpWidget(
+      _switcher(isEmpty: true, isLoading: true, loadingLabel: 'Loading'),
+    );
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Loading'), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Loading'), findsOneWidget);
-    expect(find.byType(ArrivalHold), findsNothing);
+    expect(find.byKey(const ValueKey('content')), findsNothing);
 
     await tester.pumpWidget(_switcher(isEmpty: false, loadingLabel: 'Loading'));
     await tester.pumpAndSettle();
@@ -302,9 +314,9 @@ void main() {
     await tester.pumpWidget(_switcher(isEmpty: true, isSearching: true));
     await tester.pumpAndSettle();
 
-    expect(find.text(currentAppLocalizations.noSearchResults), findsOneWidget);
+    expect(find.text(AppLocalizations.current.noSearchResults), findsOneWidget);
     expect(
-      find.byKey(const ValueKey<Illustration>(Illustration.search)),
+      find.byKey(const ValueKey(NullStatusIllustration.search)),
       findsOneWidget,
     );
     expect(find.text('Nothing here'), findsNothing);
@@ -331,12 +343,12 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('shows a spinner and neither side while the first load is '
-      'pending', (tester) async {
+  testWidgets('shows neither side while the first load is pending', (
+    tester,
+  ) async {
     await tester.pumpWidget(_switcher(isEmpty: true, isLoading: true));
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
 
-    expect(find.byType(ActivityIndicator), findsOneWidget);
     expect(find.byType(NullStatus), findsNothing);
     expect(find.byKey(const ValueKey('content')), findsNothing);
   });
@@ -372,21 +384,15 @@ void main() {
 
   testWidgets('gives the content the full body size', (tester) async {
     await tester.pumpWidget(
-      const HostApp(
+      const MaterialApp(
         home: Center(
           child: SizedBox(
             width: 300,
             height: 500,
             child: NullStatusSwitcher(
               isEmpty: false,
-              nullStatus: NullStatus(
-                label: 'Nothing here',
-                illustration: NullStatusIllustration.data,
-              ),
-              child: ColoredBox(
-                key: ValueKey('content'),
-                color: Color(0xFFF44336),
-              ),
+              nullStatus: NullStatus(label: 'Nothing here'),
+              child: ColoredBox(key: ValueKey('content'), color: Colors.red),
             ),
           ),
         ),
@@ -398,22 +404,6 @@ void main() {
       tester.getSize(find.byKey(const ValueKey('content'))),
       const Size(300, 500),
     );
-  });
-
-  testWidgets('defaults to immediate activity indicator without ArrivalHold', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      const HostApp(
-        home: NullStatusSwitcher(
-          isLoading: true,
-          child: Text('content', key: ValueKey('content')),
-        ),
-      ),
-    );
-    expect(find.byType(ActivityIndicator), findsOneWidget);
-    expect(find.byType(ArrivalHold), findsNothing);
-    expect(find.byKey(const ValueKey('content')), findsNothing);
   });
 
   testWidgets('switches immediately under reduced motion', (tester) async {

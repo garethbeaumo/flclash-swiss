@@ -1,18 +1,15 @@
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import '../helpers/host_scaffold.dart';
-import 'package:prism_ui/prism_ui.dart';
-import '../helpers/test_app.dart';
+import 'package:material_ui/material_ui.dart';
 
 Widget _buildApp({
   required bool enabled,
   required Widget home,
   ValueListenable<bool>? floatingKeyboard,
 }) {
-  return HostApp(
+  return MaterialApp(
     builder: (context, child) {
       return RemoteFocusAdapter(
         enabled: enabled,
@@ -25,7 +22,7 @@ Widget _buildApp({
 }
 
 Widget _buildForm() {
-  return HostScaffold(
+  return Scaffold(
     body: Column(
       children: [
         const TextField(key: ValueKey('name')),
@@ -74,7 +71,7 @@ bool _onActionRow(WidgetTester tester) {
 }
 
 Widget _buildFieldsBelowButton() {
-  return HostScaffold(
+  return Scaffold(
     body: Column(
       children: [
         TextButton(onPressed: () {}, child: const Text('top')),
@@ -102,7 +99,7 @@ void main() {
     await tester.pumpWidget(
       _buildApp(
         enabled: true,
-        home: HostScaffold(
+        home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
               key: const ValueKey('open'),
@@ -110,7 +107,7 @@ void main() {
                 showDialog<void>(
                   context: context,
                   builder: (_) => AlertDialog(
-                    title: 'title',
+                    title: const Text('title'),
                     actions: [
                       TextButton(
                         key: const ValueKey('ok'),
@@ -139,7 +136,7 @@ void main() {
     await tester.pumpWidget(
       _buildApp(
         enabled: false,
-        home: HostScaffold(
+        home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
               key: const ValueKey('open'),
@@ -147,7 +144,6 @@ void main() {
                 showDialog<void>(
                   context: context,
                   builder: (_) => AlertDialog(
-                    title: 'title',
                     actions: [
                       TextButton(
                         key: const ValueKey('ok'),
@@ -218,7 +214,7 @@ void main() {
   });
 
   Widget buildList(ScrollController controller) {
-    return HostScaffold(
+    return Scaffold(
       body: ListView(
         controller: controller,
         children: [
@@ -284,7 +280,7 @@ void main() {
     await tester.pumpWidget(
       _buildApp(
         enabled: true,
-        home: HostScaffold(
+        home: Scaffold(
           body: Column(
             children: [
               Expanded(
@@ -359,15 +355,14 @@ void main() {
     await tester.pumpWidget(
       _buildApp(
         enabled: true,
-        home: HostScaffold(
+        home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
               onPressed: () {
                 showDialog<void>(
                   context: context,
                   builder: (_) => const AlertDialog(
-                    title: 'title',
-                    child: TextField(key: ValueKey('field'), autofocus: true),
+                    content: TextField(key: ValueKey('field'), autofocus: true),
                   ),
                 );
               },
@@ -522,15 +517,14 @@ void main() {
       _buildApp(
         enabled: true,
         floatingKeyboard: floating,
-        home: HostScaffold(
+        home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
               onPressed: () {
                 showDialog<void>(
                   context: context,
                   builder: (_) => const AlertDialog(
-                    title: 'title',
-                    child: SingleChildScrollView(
+                    content: SingleChildScrollView(
                       child: Column(
                         children: [
                           SizedBox(height: 360),

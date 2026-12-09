@@ -6,7 +6,6 @@ import 'package:fl_clash/core/desktop/rpc_client.dart';
 import 'package:fl_clash/core/event.dart';
 import 'package:fl_clash/core/method.dart';
 import 'package:fl_clash/core/service.dart';
-import 'package:flutter/foundation.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -62,62 +61,34 @@ void main() {
 
   test('delegates Core method calls to the RPC channel', () async {
     when(
-      () => rpcClient.invoke(
-        method: CoreMethod.coreInitialized,
+      () => rpcClient.invoke<bool>(
+        method: CoreMethod.getIsInit,
         arguments: null,
         timeout: null,
       ),
     ).thenAnswer((_) async => true);
 
     expect(
-      await service.invokeMethod(method: CoreMethod.coreInitialized),
+      await service.invokeMethod<bool>(method: CoreMethod.getIsInit),
       isTrue,
     );
   });
 
-  test('forwards a lost session once, in words, with its cause', () async {
+  test('forwards lifecycle crash events once', () async {
     final listener = _CrashListener();
     coreEventManager.addListener(listener);
-    addTearDown(() => coreEventManager.removeListener(listener));
-    final logs = <String>[];
-    final print = debugPrint;
-    debugPrint = (message, {wrapWidth}) => logs.add(message ?? '');
-    addTearDown(() => debugPrint = print);
 
     crashes.add(
       const DesktopCoreFailure(
         code: 'unexpected_disconnect',
         phase: DesktopCorePhase.running,
         revision: 2,
-        cause: 'pipe closed',
-      ),
-    );
-    crashes.add(
-      const DesktopCoreFailure(
-        code: 'unexpected_disconnect',
-        phase: DesktopCorePhase.running,
-        revision: 3,
-        sessionId: 'session-token',
-        owner: CoreProcessOwner.helper,
-        pid: 4242,
-        connectionGeneration: 7,
       ),
     );
     await pumpEventQueue();
 
-    expect(listener.messages, [
-      'The app lost its connection to the core: pipe closed',
-      'The app lost its connection to the core',
-    ]);
-    expect(
-      logs.last,
-      allOf(
-        contains('unexpected_disconnect'),
-        contains('pid: 4242'),
-        contains('generation: 7'),
-        isNot(contains('session-token')),
-      ),
-    );
+    expect(listener.messages, ['core done']);
+    coreEventManager.removeListener(listener);
   });
 
   test('close coalesces lifecycle and RPC cleanup', () async {

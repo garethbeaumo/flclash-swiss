@@ -14,7 +14,7 @@ final _declaration = RegExp(
   multiLine: true,
 );
 
-Iterable<File> _dartFiles({required bool includeGenerated}) sync* {
+Iterable<File> _dartFiles() sync* {
   for (final root in ['lib', 'test', 'tool', 'plugins']) {
     final directory = Directory(root);
     if (!directory.existsSync()) {
@@ -22,11 +22,6 @@ Iterable<File> _dartFiles({required bool includeGenerated}) sync* {
     }
     for (final entity in directory.listSync(recursive: true)) {
       if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      final generated =
-          entity.path.endsWith('.g.dart') ||
-          entity.path.endsWith('.freezed.dart') ||
-          entity.path.contains('/generated/');
-      if (generated && !includeGenerated) continue;
       yield entity;
     }
   }
@@ -47,50 +42,40 @@ void main() {
   test('every file under lib declares something used outside itself', () {
     // Generated code counts as a consumer but never as a declarer: a riverpod
     // notifier is reached through the provider its annotation generates.
-    final consumers = {
-      for (final file in _dartFiles(includeGenerated: true))
-        file.path: file.readAsStringSync(),
-    };
-    final sources = {
-      for (final file in _dartFiles(includeGenerated: false))
-        file.path: consumers[file.path]!,
-    };
-    final barrels = {
-      for (final MapEntry(key: path, value: source) in sources.entries)
-        if (_isBarrel(source)) path,
-    };
-
-    final orphans = <String>[];
-
-    for (final MapEntry(key: path, value: source) in sources.entries) {
-      if (!path.startsWith('lib/')) {
+    final declarations = <String, Set<String>>{};
+    final firstFile = <String, String>{};
+    final sharedNames = <String>{};
+    final identifier = RegExp(r'\b[A-Za-z]\w*\b');
+    for (final file in _dartFiles()) {
+      final path = file.uri.path;
+      final source = file.readAsStringSync();
+      if (_isBarrel(source)) continue;
+      for (final match in identifier.allMatches(source)) {
+        final name = match[0]!;
+        if (firstFile.putIfAbsent(name, () => path) != path) {
+          sharedNames.add(name);
+        }
+      }
+      if (!path.startsWith('lib/') ||
+          path.startsWith('lib/l10n/') ||
+          path.contains('/generated/') ||
+          path.endsWith('.g.dart') ||
+          path.endsWith('.freezed.dart') ||
+          _entryPoints.contains(path)) {
         continue;
       }
-      if (barrels.contains(path) || _entryPoints.contains(path)) continue;
-      if (path.startsWith('lib/l10n/')) continue;
-
-      // Extensions and typedefs are reached through the types they attach to,
-      // never by name, so a file that publishes only those cannot be measured
-      // this way.
       final names = _declaration
           .allMatches(source)
           .map((match) => match.group(1) ?? match.group(2)!)
           .toSet();
-      if (names.isEmpty) continue;
-
-      final used = consumers.entries.any((entry) {
-        if (entry.key == path || barrels.contains(entry.key)) return false;
-        return names.any((name) => RegExp('\\b$name\\b').hasMatch(entry.value));
-      });
-
-      if (!used) {
-        orphans.add(
-          '$path — publishes ${names.join(', ')}, none of which is referenced '
-          'anywhere else. A barrel export keeps it compiling; it is still dead.',
-        );
-      }
+      if (names.isNotEmpty) declarations[path] = names;
     }
 
+    final orphans = [
+      for (final MapEntry(key: path, value: names) in declarations.entries)
+        if (!names.any(sharedNames.contains))
+          '$path — no external reference to ${names.join(', ')}.',
+    ];
     expect(orphans, isEmpty, reason: orphans.join('\n'));
   });
 }

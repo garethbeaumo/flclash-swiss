@@ -3,18 +3,19 @@ import 'dart:math';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/service_probe.dart';
 import 'package:fl_clash/features/features.dart';
+import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/outbound_ip.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/routed_probe.dart';
 import 'package:fl_clash/providers/service_status.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
-import 'package:fl_clash/views/dashboard/layout.dart';
+import 'package:fl_clash/views/dashboard/probe_start_hold.dart';
 import 'package:fl_clash/views/dashboard/style.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'card.dart';
 
@@ -76,10 +77,11 @@ Color _statusColor(BuildContext context, ServiceProbeStatus status) {
   return (localizations.servicePending, idle);
 }
 
+/// A service as the card shows it: a failure held through a start reads as
+/// still checking, without the result it replaced.
 class _ServiceView {
-  _ServiceView(this.target, ProbeEntry<ServiceCheck> entry)
-    : phase = entry.phase,
-      check = entry.value;
+  _ServiceView(this.target, ProbeEntry<ServiceCheck> entry, this.phase)
+    : check = phase == entry.phase ? entry.value : null;
 
   final ServiceTarget target;
   final ProbePhase phase;
@@ -114,19 +116,20 @@ class _ServiceView {
 }
 
 class ServiceStatusCard extends ConsumerStatefulWidget {
-  const ServiceStatusCard({super.key, this.columns = 2});
-
-  final int columns;
+  const ServiceStatusCard({super.key});
 
   @override
   ConsumerState<ServiceStatusCard> createState() => _ServiceStatusCardState();
 }
 
-class _ServiceStatusCardState extends ConsumerState<ServiceStatusCard> {
+class _ServiceStatusCardState extends ConsumerState<ServiceStatusCard>
+    with ProbeStartHold<ServiceStatusCard> {
+  // At most four: what the Core checks at once (serviceCheckConcurrency).
+  static const _shownCount = 3;
+
   late final ServiceStatus _services;
   Set<ServiceTarget> _shown = const {};
   Set<ServiceTarget> _watched = const {};
-  int? _shownCount;
   var _syncScheduled = false;
 
   @override
@@ -143,16 +146,15 @@ class _ServiceStatusCardState extends ConsumerState<ServiceStatusCard> {
     super.dispose();
   }
 
-  void _syncShown(Set<ServiceTarget> shown, int count) {
-    if (setEquals(shown, _shown) && count == _shownCount) return;
+  void _syncShown(Set<ServiceTarget> shown) {
+    if (setEquals(shown, _shown)) return;
     _shown = shown;
-    _shownCount = count;
     if (_syncScheduled) return;
     _syncScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _syncScheduled = false;
       if (!mounted) return;
-      ref.read(shownServiceCountProvider.notifier).value = _shownCount!;
+      ref.read(shownServiceCountProvider.notifier).value = _shownCount;
       final shown = _shown;
       for (final target in shown.difference(_watched)) {
         _services.watch(target);
@@ -166,251 +168,104 @@ class _ServiceStatusCardState extends ConsumerState<ServiceStatusCard> {
 
   @override
   Widget build(BuildContext context) {
-    final density = DashboardDensityScope.of(context);
-    final mobile = !density.isDesktop;
     final appLocalizations = context.appLocalizations;
-    // At most four: what the Core checks at once (serviceCheckConcurrency).
-    final shownCount = (mobile ? 1 : 2) * widget.columns;
-    final stacked = widget.columns == 1;
     final shown = ref
         .watch(enabledServiceTargetsProvider)
-        .take(shownCount)
+        .take(_shownCount)
         .toList();
-    _syncShown(shown.toSet(), shownCount);
+    _syncShown(shown.toSet());
     final state = ref.watch(serviceStatusProvider);
-    final services = [
-      for (final target in shown) _ServiceView(target, state.entryOf(target)),
-    ];
-    final problems = services.where((service) => service.abnormal).length;
-    final verdict = problems > 0
-        ? DashboardChip(
-            label: appLocalizations.serviceAbnormalCount(problems),
-            tone: DashboardChipTone.warn,
-          )
-        : services.every((service) => service.check != null)
-        ? DashboardChip(
-            label: appLocalizations.serviceAllAvailable,
-            tone: DashboardChipTone.ok,
-          )
-        : null;
-    Future<void> openSheet() => showServiceStatusSheet(context);
-    final scale = DashboardDensityScope.scaleOf(context);
-    final grid = _ServiceGrid(
-      services: services,
-      columns: widget.columns,
-      fill: !mobile,
-      cellHeight:
-          (mobile
-              ? 44
-              : density.isCompact
-              ? 40
-              : 46) *
-          scale,
-      gap: density.isCompact ? 6 : 8,
-    );
     return DashboardCard(
       semanticLabel: appLocalizations.serviceStatus,
-      onTap: mobile ? openSheet : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: mobile ? MainAxisSize.min : MainAxisSize.max,
         children: [
           DashboardCardHeader(
-            glyph: AppGlyphs.radar,
             title: appLocalizations.serviceStatus,
-            chevron: mobile,
-            trailing: [
-              if (!stacked) ?verdict,
-              if (!mobile)
-                Transform.translate(
-                  offset: const Offset(8, 0),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (!stacked)
-                        _CheckAllButton(
-                          loading: shown.any(state.isLoading),
-                          onPressed: () => _services.refresh(shown),
-                        ),
-                      DashboardIconButton(
-                        glyph: AppGlyphs.chevronForward,
-                        tooltip: appLocalizations.serviceStatus,
-                        onPressed: openSheet,
-                      ),
-                    ],
-                  ),
-                ),
-            ],
+            onTap: () => showServiceStatusSheet(context),
           ),
-          if (mobile) const SizedBox(height: 12) else const Spacer(),
-          grid,
+          const SizedBox(height: 8),
+          for (final target in shown)
+            Padding(
+              padding: EdgeInsets.only(bottom: target == shown.last ? 0 : 8),
+              child: _ServiceLine(
+                service: _ServiceView(
+                  target,
+                  state.entryOf(target),
+                  shownPhase(state.entryOf(target)),
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
 }
 
-class _ServiceGrid extends StatelessWidget {
-  const _ServiceGrid({
-    required this.services,
-    required this.columns,
-    required this.fill,
-    required this.cellHeight,
-    required this.gap,
-  });
-
-  final List<_ServiceView> services;
-  final int columns;
-
-  /// Holds two rows on a fixed-height card, a single row growing into tiles.
-  final bool fill;
-  final double cellHeight;
-  final double gap;
-
-  @override
-  Widget build(BuildContext context) {
-    if (fill && services.length <= columns) {
-      return SizedBox(
-        height: cellHeight * 2 + gap,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: gap,
-          children: [
-            for (final service in services)
-              Expanded(
-                child: _ServiceCell(
-                  service: service,
-                  height: cellHeight,
-                  tile: true,
-                ),
-              ),
-          ],
-        ),
-      );
-    }
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      spacing: gap,
-      children: [
-        for (var start = 0; start < services.length; start += columns)
-          Row(
-            spacing: gap,
-            children: [
-              for (final service in services.skip(start).take(columns))
-                Expanded(
-                  child: _ServiceCell(service: service, height: cellHeight),
-                ),
-            ],
-          ),
-      ],
-    );
-  }
+/// The first services the card shows and how they last answered, or null
+/// before any has.
+String? serviceStatusSummary(BuildContext context, WidgetRef ref) {
+  final state = ref.watch(serviceStatusProvider);
+  final parts = [
+    for (final target in ref.watch(enabledServiceTargetsProvider).take(2))
+      if (state.entryOf(target) case final entry when entry.value != null)
+        _summaryOf(context, _ServiceView(target, entry, entry.phase)),
+  ];
+  return parts.isEmpty ? null : parts.join(' · ');
 }
 
-class _ServiceCell extends StatelessWidget {
-  const _ServiceCell({
-    required this.service,
-    required this.height,
-    this.tile = false,
-  });
+String _summaryOf(BuildContext context, _ServiceView service) =>
+    '${service.target.label} ${service.statusOf(context).$1}';
 
-  static const _inset = 7.0;
-
-  // Lines the text up with the 12 a cell keeps clear at its end.
-  static const _tileText = EdgeInsetsDirectional.fromSTEB(5, 0, 5, 3);
+class _ServiceLine extends StatelessWidget {
+  const _ServiceLine({required this.service});
 
   final _ServiceView service;
-  final double height;
-
-  final bool tile;
 
   @override
   Widget build(BuildContext context) {
-    final (label, color) = service.statusOf(context);
-    final status = AppTextStyle.caption1
-        .of(context, emphasized: true)
-        .toTabular
-        .copyWith(color: color);
-    final badge = _ServiceBadge(
-      target: service.target,
-      size: height - _inset * 2,
-      radius: DashboardCorner.tab - _inset,
-      color: DashboardColors.of(context).card,
-      ink: context.colorScheme.onSurfaceVariant,
-      dot: service.dotOf(context),
-    );
-    final text = ExcludeSemantics(
-      child: service.loading
-          ? SkeletonText(width: 44, style: status)
-          : Text(
-              label,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: status,
-            ),
-    );
+    final (label, _) = service.statusOf(context);
+    final available = service.check?.status == ServiceProbeStatus.available;
+    final color = available
+        ? context.colorScheme.onSurface
+        : service.abnormal
+        ? DashboardColors.of(context).stop
+        : context.colorScheme.onSurfaceVariant;
+    final status = DashboardText.body(context, color: color);
     return Semantics(
       label: service.target.label,
       value: label,
       liveRegion: true,
-      child: Tooltip(
-        message: '${service.target.label}\n$label',
-        excludeFromSemantics: true,
-        child: tile
-            ? DashboardBlock(
-                radius: DashboardCorner.tab,
-                padding: const EdgeInsets.all(_inset),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    badge,
-                    Padding(padding: _tileText, child: text),
-                  ],
-                ),
-              )
-            : SizedBox(
-                height: height,
-                child: DashboardBlock(
-                  radius: DashboardCorner.tab,
-                  padding: const EdgeInsetsDirectional.fromSTEB(
-                    _inset,
-                    0,
-                    12,
-                    0,
-                  ),
-                  child: Row(
-                    spacing: 8,
-                    children: [
-                      badge,
-                      Expanded(child: text),
-                    ],
-                  ),
+      excludeSemantics: true,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          spacing: 12,
+          children: [
+            Flexible(
+              child: Text(
+                service.target.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: DashboardText.value(context),
+              ),
+            ),
+            if (service.loading)
+              SkeletonText(width: 44, style: status)
+            else
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: status,
                 ),
               ),
+          ],
+        ),
       ),
-    );
-  }
-}
-
-class _CheckAllButton extends StatelessWidget {
-  const _CheckAllButton({required this.loading, required this.onPressed});
-
-  final bool loading;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    if (loading) {
-      return const SizedBox.square(
-        dimension: 32,
-        child: Center(child: ActivityIndicator(size: 18)),
-      );
-    }
-    return DashboardIconButton(
-      glyph: AppGlyphs.bolt,
-      tooltip: context.appLocalizations.serviceCheckAll,
-      onPressed: onPressed,
     );
   }
 }
@@ -445,14 +300,14 @@ mixin _NodeAddressWatch<T extends ConsumerStatefulWidget> on ConsumerState<T> {
 /// back to the node only when the address could not be looked up.
 class _OutboundIpLine extends StatelessWidget {
   const _OutboundIpLine({
-    required this.address,
+    required this.ip,
     required this.region,
     required this.pending,
     required this.fallback,
     required this.style,
   });
 
-  final String? address;
+  final IpInfo? ip;
   final String? region;
   final bool pending;
   final String? fallback;
@@ -460,10 +315,10 @@ class _OutboundIpLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final address = this.address;
+    final ip = this.ip;
     final fallback = this.fallback;
-    final flag = region;
-    if (flag == null && address == null && !pending && fallback == null) {
+    final flag = ip?.countryCode ?? region;
+    if (flag == null && ip == null && !pending && fallback == null) {
       return _NoValue(style: style);
     }
     final line = Row(
@@ -474,9 +329,9 @@ class _OutboundIpLine extends StatelessWidget {
             flag.countryFlagEmoji,
             style: style?.copyWith(fontFamily: FontFamily.twEmoji.value),
           ),
-        if (address != null)
+        if (ip != null)
           Flexible(
-            child: IpQualityText(ip: address, style: style),
+            child: IpQualityText(ip: ip.ip, style: style),
           )
         else if (pending)
           Flexible(child: SkeletonText(width: 88, style: style))
@@ -491,13 +346,15 @@ class _OutboundIpLine extends StatelessWidget {
           ),
       ],
     );
-    if (address == null) return line;
+    if (ip == null) return line;
     return Tooltip(
       message: context.appLocalizations.outboundIp,
-      child: PressRegion(
-        onTap: () => showIpQualitySheet(context, ip: address),
-        shape: AppShape.xs,
-        overlay: PressRegion.focusOverlay,
+      child: InkWell(
+        onTap: () => showIpQualitySheet(context, ip: ip.ip),
+        customBorder: AppShape.xs,
+        hoverColor: Colors.transparent,
+        splashColor: Colors.transparent,
+        highlightColor: Colors.transparent,
         child: line,
       ),
     );
@@ -529,8 +386,6 @@ class _ServiceBadge extends StatelessWidget {
     this.radius,
     this.dot,
     this.enabled = true,
-    this.color,
-    this.ink,
   });
 
   static const _glyphShare = 0.56;
@@ -540,8 +395,6 @@ class _ServiceBadge extends StatelessWidget {
   final double? radius;
   final Color? dot;
   final bool enabled;
-  final Color? color;
-  final Color? ink;
 
   @override
   Widget build(BuildContext context) {
@@ -549,7 +402,7 @@ class _ServiceBadge extends StatelessWidget {
     return CustomPaint(
       size: Size.square(size),
       painter: _BadgePainter(
-        color: color ?? context.raisedSurfaceLevel.colorOf(colorScheme),
+        color: context.raisedSurfaceLevel.colorOf(colorScheme),
         radius: radius ?? AppCorner.fit(size),
         dot: dot,
         dotRadius: max(size / 10, 4),
@@ -564,11 +417,9 @@ class _ServiceBadge extends StatelessWidget {
             height: size * _glyphShare,
             excludeFromSemantics: true,
             theme: SvgTheme(
-              currentColor:
-                  ink ??
-                  (enabled
-                      ? colorScheme.onSurfaceVariant
-                      : colorScheme.onSurfaceVariant.opacity38),
+              currentColor: enabled
+                  ? colorScheme.onSurfaceVariant
+                  : colorScheme.onSurfaceVariant.opacity38,
             ),
           ),
         ),
@@ -629,9 +480,11 @@ class _BadgePainter extends CustomPainter {
 }
 
 Future<void> showServiceStatusSheet(BuildContext context) {
-  return showNestedSheet<void>(
-    context,
-    builder: (_) => const ServiceStatusSheet(),
+  return showSheet<void>(
+    context: context,
+    props: nestedPagedSheetProps,
+    builder: (_) =>
+        NestedPagedSheet(builder: (_) => const ServiceStatusSheet()),
   );
 }
 
@@ -645,7 +498,7 @@ class ServiceStatusSheet extends ConsumerWidget {
     final state = ref.watch(serviceStatusProvider);
     final services = ref.read(serviceStatusProvider.notifier);
     final localizations = context.appLocalizations;
-    return Scaffold(
+    return CommonScaffold(
       title: localizations.serviceStatus,
       iconActions: [
         IconButtonData(
@@ -669,8 +522,8 @@ class ServiceStatusSheet extends ConsumerWidget {
             child: SizedBox(height: context.contentTopPadding),
           ),
           SliverPadding(
-            padding: context.listInsets.page(bottom: 16 + context.bottomInset),
-            sliver: SliverPrismList(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + context.bottomInset),
+            sliver: SliverList.builder(
               itemCount: targets.length,
               itemBuilder: (context, index) {
                 final target = targets[index];
@@ -740,7 +593,7 @@ class ServiceManageView extends ConsumerWidget {
       );
     }
 
-    return Scaffold(
+    return CommonScaffold(
       title: context.appLocalizations.serviceManage,
       body: CustomScrollView(
         shrinkWrap: true,
@@ -748,7 +601,7 @@ class ServiceManageView extends ConsumerWidget {
           SliverToBoxAdapter(
             child: SizedBox(height: context.contentTopPadding),
           ),
-          SliverPrismReorderableList(
+          SliverReorderableList(
             itemBuilder: (_, index) => itemAt(index),
             itemCount: targets.length,
             proxyDecorator: (child, index, animation) =>
@@ -766,7 +619,7 @@ const _rowBadgeSize = 40.0;
 const _rowStatusShare = 0.5;
 const _rowBadgeInset = 12.0;
 // Concentric with the corners DecorationListItem gives the ends of a run.
-const _rowBadgeRadius = AppCorner.listGroup - _rowBadgeInset;
+final _rowBadgeRadius = max(AppCorner.none, AppCorner.xl - _rowBadgeInset);
 
 class _ServiceManageItem extends StatelessWidget {
   const _ServiceManageItem({
@@ -789,18 +642,17 @@ class _ServiceManageItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final onChanged = this.onChanged;
-    return ReorderDragStartListener(
+    return ReorderableDelayedDragStartListener(
       index: index,
       child: Padding(
-        padding: context.listInsets.page(),
+        padding: const EdgeInsets.symmetric(horizontal: 16),
         child: ItemPositionProvider(
           position: position,
           child: DecorationListItem(
             minVerticalPadding: _rowBadgeInset,
-            minHeight: _rowBadgeSize + 2 * _rowBadgeInset,
-            contentPadding: EdgeInsetsDirectional.only(
-              start: _rowBadgeInset,
-              end: context.listInsets.trailing - Switch.edgeInset,
+            contentPadding: const EdgeInsets.only(
+              left: _rowBadgeInset,
+              right: 16,
             ),
             onPressed: onChanged == null ? null : () => onChanged(!enabled),
             leading: _ServiceBadge(
@@ -818,7 +670,7 @@ class _ServiceManageItem extends StatelessWidget {
             subtitle: shown
                 ? Text(context.appLocalizations.serviceShownOnDashboard)
                 : null,
-            trailing: Switch(value: enabled, onChanged: onChanged),
+            trailing: CommonSwitch(value: enabled, onChanged: onChanged),
           ),
         ),
       ),
@@ -852,24 +704,19 @@ class _ServiceRowState extends ConsumerState<_ServiceRow>
     final entry = widget.entry;
     final check = entry.value;
     final loading = entry.isLoading;
-    final serviceIp = check?.ip;
     final node = check?.node;
-    _showNode(serviceIp == null ? node : null);
-    final ipEntry = serviceIp == null && node != null
+    _showNode(node);
+    final ipEntry = node != null
         ? ref.watch(
             outboundIpProbeProvider.select((state) => state.entryOf(node)),
           )
         : null;
     final outboundIp = ipEntry?.value;
-    final service = _ServiceView(target, entry);
+    final service = _ServiceView(target, entry, entry.phase);
     return LayoutBuilder(
       builder: (context, constraints) => DecorationListItem(
         minVerticalPadding: _rowBadgeInset,
-        minHeight: _rowBadgeSize + 2 * _rowBadgeInset,
-        contentPadding: EdgeInsetsDirectional.only(
-          start: _rowBadgeInset,
-          end: context.listInsets.trailing,
-        ),
+        contentPadding: const EdgeInsets.only(left: _rowBadgeInset, right: 16),
         onPressed: loading ? null : widget.onCheck,
         leading: _ServiceBadge(
           target: target,
@@ -885,10 +732,8 @@ class _ServiceRowState extends ConsumerState<_ServiceRow>
         subtitle: loading
             ? SkeletonText(width: 96, style: secondary)
             : _OutboundIpLine(
-                address: serviceIp ?? outboundIp?.ip,
-                region: serviceIp != null
-                    ? check?.region
-                    : outboundIp?.countryCode ?? check?.region,
+                ip: outboundIp,
+                region: check?.region,
                 pending:
                     ipEntry != null &&
                     ipEntry.phase != ProbePhase.failed &&

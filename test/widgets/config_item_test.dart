@@ -1,8 +1,7 @@
-import 'package:fl_clash/common/app_localizations.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/widgets/config_item.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -10,7 +9,7 @@ void main() {
   late AppLocalizations appLocalizations;
 
   setUpAll(() async {
-    appLocalizations = loadAppLocalizations(const Locale('en'));
+    appLocalizations = await AppLocalizations.load(const Locale('en'));
   });
 
   test('a DNS listen address takes what net.SplitHostPort reads', () {

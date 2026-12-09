@@ -1,0 +1,17 @@
+[package]
+name = "ipc-frame"
+description = "The length-prefixed frame shared by the Core IPC server and its clients."
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tokio = { version = "1.36", features = ["io-util"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1.36", features = ["rt", "io-util"] }
+
+[features]
+tokio = ["dep:tokio"]
+
+[lints.rust]
+unsafe_code = "deny"

@@ -14,17 +14,17 @@ import (
 // Each link is written for convert.ConvertsV2Ray to read back, so the two
 // stay in step; a type with no link form, or a mapping whose server, plugin or
 // transport the converter cannot read back from a link, encodes to "".
-func handleEncodeShareLinks(params ProxiesParams) []string {
-	links := make([]string, len(params.Proxies))
-	for i, mapping := range params.Proxies {
+func handleEncodeShareLinks(mappings []map[string]any) []string {
+	links := make([]string, len(mappings))
+	for i, mapping := range mappings {
 		links[i] = encodeShareLink(proxyFields(mapping))
 	}
 	return links
 }
 
-func handleDecodeShareLinks(params LinesParams) [][]map[string]any {
-	results := make([][]map[string]any, len(params.Lines))
-	for i, line := range params.Lines {
+func handleDecodeShareLinks(lines []string) [][]map[string]any {
+	results := make([][]map[string]any, len(lines))
+	for i, line := range lines {
 		proxies, err := convert.ConvertsV2Ray([]byte(line))
 		if err != nil {
 			proxies = []map[string]any{}
@@ -184,27 +184,9 @@ func encodeShadowsocksR(f proxyFields) string {
 	return "ssr://" + encode(body)
 }
 
-// mihomo reads a type=httpupgrade link back as ws with v2ray-http-upgrade.
-func shareNetwork(f proxyFields) string {
-	network := f.str("network")
-	if network == "ws" && f.sub("ws-opts").flag("v2ray-http-upgrade") {
-		return "httpupgrade"
-	}
-	return network
-}
-
-func wsEarlyDataPath(network string, opts proxyFields) string {
-	path := opts.str("path")
+func wsEarlyDataPath(path string, opts proxyFields) string {
 	earlyData := opts.str("max-early-data")
-	if network == "httpupgrade" {
-		earlyData = ""
-		if opts.flag("v2ray-http-upgrade-fast-open") {
-			earlyData = "0"
-		}
-	} else if earlyData == "0" {
-		earlyData = ""
-	}
-	if earlyData == "" {
+	if earlyData == "" || earlyData == "0" {
 		return path
 	}
 	link, err := url.Parse(path)
@@ -244,12 +226,15 @@ func encodeVmess(f proxyFields) string {
 	if values["aid"] == "" {
 		values["aid"] = "0"
 	}
-	switch network := shareNetwork(f); network {
+	switch network := f.str("network"); network {
 	case "ws", "httpupgrade":
 		opts := f.sub("ws-opts")
 		values["net"] = network
 		values["host"] = opts.sub("headers").str("Host")
-		values["path"] = wsEarlyDataPath(network, opts)
+		values["path"] = opts.str("path")
+		if network == "ws" {
+			values["path"] = wsEarlyDataPath(opts.str("path"), opts)
+		}
 	case "http":
 		opts := f.sub("http-opts")
 		values["type"] = "http"
@@ -305,7 +290,7 @@ func vShareQuery(f proxyFields) url.Values {
 	case !f.flag("xudp"):
 		query.Set("packetEncoding", "none")
 	}
-	switch network := shareNetwork(f); network {
+	switch network := f.str("network"); network {
 	case "", "tcp":
 	case "http":
 		opts := f.sub("http-opts")
@@ -356,14 +341,13 @@ func encodeTrojan(f proxyFields) string {
 	}
 	setIf(query, "sni", f.str("sni"))
 	setIf(query, "alpn", strings.Join(f.list("alpn"), ","))
-	switch network := shareNetwork(f); network {
-	case "ws", "httpupgrade":
+	switch f.str("network") {
+	case "ws":
 		opts := f.sub("ws-opts")
-		if opts.sub("headers").str("Host") != "" ||
-			network == "httpupgrade" && opts.flag("v2ray-http-upgrade-fast-open") {
+		if opts.sub("headers").str("Host") != "" {
 			return ""
 		}
-		query.Set("type", network)
+		query.Set("type", "ws")
 		setIf(query, "path", opts.str("path"))
 	case "grpc":
 		query.Set("type", "grpc")

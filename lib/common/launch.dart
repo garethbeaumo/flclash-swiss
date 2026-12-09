@@ -2,39 +2,17 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:rust_api/rust_api.dart' as rust_api;
+import 'package:launch_at_startup/launch_at_startup.dart';
 
 import 'constant.dart';
 import 'system.dart';
 
-abstract interface class AutostartEntry {
-  Future<bool> isEnabled();
-
-  Future<bool> setEnabled(bool enabled);
-}
-
-class _SystemAutostartEntry implements AutostartEntry {
-  const _SystemAutostartEntry();
-
-  @override
-  Future<bool> isEnabled() => rust_api.isAutostartEnabled(
-    id: appName,
-    executable: Platform.resolvedExecutable,
-  );
-
-  @override
-  Future<bool> setEnabled(bool enabled) => rust_api.setAutostart(
-    id: appName,
-    displayName: appName,
-    executable: Platform.resolvedExecutable,
-    enabled: enabled,
-  );
-}
-
 class AutoLaunch {
   static AutoLaunch? _instance;
 
-  AutoLaunch._internal();
+  AutoLaunch._internal() {
+    launcher.setup(appName: appIdentity, appPath: Platform.resolvedExecutable);
+  }
 
   factory AutoLaunch() {
     _instance ??= AutoLaunch._internal();
@@ -42,30 +20,30 @@ class AutoLaunch {
   }
 
   @visibleForTesting
-  static AutostartEntry entry = const _SystemAutostartEntry();
+  static LaunchAtStartup launcher = launchAtStartup;
 
-  Future<bool> get isEnable => entry.isEnabled();
-
-  Future<bool> enable() => entry.setEnabled(true);
-
-  Future<bool> disable() => entry.setEnabled(false);
-
-  Future<void> _update = Future.value();
-
-  /// The bridge runs each call on its own worker, so an update waits for the
-  /// write of the one before it rather than reading the entry around it.
-  Future<void> updateStatus(bool isAutoLaunch) {
-    if (kDebugMode) {
-      return Future.value();
-    }
-    final update = _update.then((_) => _apply(isAutoLaunch));
-    _update = update.then<void>((_) {}, onError: (Object _) {});
-    return update;
+  Future<bool> get isEnable async {
+    return launcher.isEnabled();
   }
 
-  Future<void> _apply(bool isAutoLaunch) async {
+  Future<bool> enable() async {
+    return launcher.enable();
+  }
+
+  Future<bool> disable() async {
+    return launcher.disable();
+  }
+
+  Future<void> updateStatus(bool isAutoLaunch) async {
+    if (kDebugMode) {
+      return;
+    }
     if (await isEnable == isAutoLaunch) return;
-    await entry.setEnabled(isAutoLaunch);
+    if (isAutoLaunch == true) {
+      unawaited(enable());
+    } else {
+      unawaited(disable());
+    }
   }
 }
 

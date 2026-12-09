@@ -1,14 +1,15 @@
-import 'package:fl_clash/common/app_localizations.dart';
 import 'package:fl_clash/common/tray.dart';
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:riverpod/riverpod.dart';
-import 'package:rust_api/tray.dart';
+import 'package:tray/tray.dart';
 
-import '../helpers/fake_tray_host.dart';
+const _channel = MethodChannel('tray');
 
 TrayState _trayState({bool isStart = false}) {
   return TrayState(
@@ -28,21 +29,28 @@ TrayState _trayState({bool isStart = false}) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  late FakeTrayHost host;
+  late List<MethodCall> calls;
   late ProviderContainer container;
 
   setUpAll(() async {
-    loadAppLocalizations(const Locale('en'));
+    await AppLocalizations.load(const Locale('en'));
   });
 
   setUp(() {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-    host = FakeTrayHost();
+    calls = [];
     container = ProviderContainer();
-    Tray.instance.resetForTesting(host);
+    Tray.instance.resetForTesting();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_channel, (call) async {
+          calls.add(call);
+          return true;
+        });
   });
 
   tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_channel, null);
     container.dispose();
     debugDefaultTargetPlatformOverride = null;
   });
@@ -54,12 +62,12 @@ void main() {
       traffic: const Traffic(),
       read: container.read,
     );
-    expect(host.shown, hasLength(1));
+    expect(calls.where((call) => call.method == 'show'), hasLength(1));
 
     await tray.shutdown();
-    expect(host.hideCount, 1);
+    expect(calls.where((call) => call.method == 'hide'), hasLength(1));
 
-    host.clear();
+    calls.clear();
     await tray.update(
       trayState: _trayState(isStart: true),
       traffic: const Traffic(),
@@ -67,7 +75,7 @@ void main() {
     );
     await tray.updateTitle(showTrayTitle: true, traffic: const Traffic());
 
-    expect(host.callCount, 0);
+    expect(calls, isEmpty);
   });
 
   test('macOS shutdown leaves the status item to the process', () async {
@@ -79,15 +87,15 @@ void main() {
     );
 
     await tray.shutdown();
-    expect(host.hideCount, 0);
+    expect(calls.where((call) => call.method == 'hide'), isEmpty);
 
-    host.clear();
+    calls.clear();
     await tray.update(
       trayState: _trayState(isStart: true),
       traffic: const Traffic(),
       read: container.read,
     );
 
-    expect(host.callCount, 0);
+    expect(calls, isEmpty);
   });
 }

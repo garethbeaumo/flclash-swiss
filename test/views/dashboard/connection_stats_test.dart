@@ -1,22 +1,22 @@
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/interface.dart';
 import 'package:fl_clash/enum/enum.dart';
-import 'package:fl_clash/features/connection/connection.dart';
+import 'package:fl_clash/features/connection/tracker_info_list.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/views/connection/connections.dart';
 import 'package:fl_clash/views/connection/requests.dart';
 import 'package:fl_clash/views/dashboard/widgets/connection_stats.dart';
+import 'package:fl_clash/views/dns_queries.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
 
-import '../../helpers/route_cover.dart';
 import '../../helpers/test_app.dart';
 import '../../helpers/test_profiles.dart';
-import '../../helpers/host_scaffold.dart';
 
 class _MockCore extends Mock implements CoreHandlerInterface {}
 
@@ -41,7 +41,17 @@ TrackerInfo _request(int index) {
 
 Finder _stat(String label) => find.descendant(
   of: find.byType(ConnectionStatsCard),
-  matching: find.text(label),
+  matching: find.byWidgetPredicate(
+    (widget) =>
+        widget is Semantics &&
+        widget.properties.button == true &&
+        widget.properties.label ==
+            switch (label) {
+              'Live connections' => 'Connections',
+              'Recent requests' => 'Requests',
+              _ => label,
+            },
+  ),
 );
 
 void main() {
@@ -81,7 +91,7 @@ void main() {
         container: container,
         child: TestApp(
           locale: locale,
-          child: HostScaffold(
+          child: Scaffold(
             body: ListView(children: const [ConnectionStatsCard()]),
           ),
         ),
@@ -115,58 +125,11 @@ void main() {
     container.read(dnsQueryCountProvider.notifier).value = 42;
     await tester.pump();
 
-    expect(find.text('1,284'), findsNothing);
+    expect(find.textContaining('1,284'), findsNothing);
     await tester.pump(const Duration(milliseconds: 301));
 
-    expect(find.text('1,284'), findsOneWidget);
-    expect(find.text('42'), findsOneWidget);
-
-    await teardownCard(tester);
-  });
-
-  Future<void> holdCounts(WidgetTester tester) async {
-    container.read(runTimeProvider.notifier).value = 1000;
-    await pumpCard(tester);
-    container.read(requestCountProvider.notifier).value = 7;
-    await tester.pump();
-    expect(find.text('7'), findsOneWidget);
-
-    container.read(requestCountProvider.notifier).value = 1284;
-    container.read(dnsQueryCountProvider.notifier).value = 42;
-    await tester.pump(const Duration(milliseconds: 600));
-    expect(find.text('1,284'), findsNothing);
-  }
-
-  void expectHeldCountsShown() {
-    expect(find.text('1,284'), findsOneWidget);
-    expect(find.text('42'), findsOneWidget);
-  }
-
-  testWidgets('while running, the counts after the first wait for the next '
-      'traffic sample', (tester) async {
-    await holdCounts(tester);
-    container.read(trafficsProvider.notifier).addTraffic(const Traffic());
-    await tester.pump();
-    expectHeldCountsShown();
-
-    await teardownCard(tester);
-  });
-
-  testWidgets('held counts show once the run stops', (tester) async {
-    await holdCounts(tester);
-    container.read(runTimeProvider.notifier).value = null;
-    await tester.pump();
-    expectHeldCountsShown();
-
-    await teardownCard(tester);
-  });
-
-  testWidgets('held counts show when no traffic sample comes', (tester) async {
-    await holdCounts(tester);
-    await tester.pump(const Duration(milliseconds: 800));
-    expect(find.text('1,284'), findsNothing);
-    await tester.pump(const Duration(milliseconds: 100));
-    expectHeldCountsShown();
+    expect(find.textContaining('1,284'), findsOneWidget);
+    expect(find.text('DNS 42'), findsOneWidget);
 
     await teardownCard(tester);
   });
@@ -179,7 +142,7 @@ void main() {
     await pumpCard(tester, locale: const Locale('zh', 'CN'));
 
     expect(find.text('99,999'), findsOneWidget);
-    expect(find.text('123K'), findsOneWidget);
+    expect(find.textContaining('123K'), findsOneWidget);
 
     await teardownCard(tester);
   });
@@ -187,20 +150,15 @@ void main() {
   testWidgets('every count opens its own list in a sheet', (tester) async {
     await pumpCard(tester);
 
-    for (final (label, list) in [
-      ('Live connections', ConditionFilterRow<TrackerInfo, ConnectionStatus>),
-      ('Recent requests', ConditionFilterRow<TrackerInfo, ConnectionStatus>),
-      ('DNS queries', ConditionFilterRow<DnsQuery, DnsStatus>),
+    for (final (label, view) in [
+      ('Live connections', ConnectionsView),
+      ('Recent requests', RequestsView),
+      ('DNS queries', DnsQueriesView),
     ]) {
       await tester.tap(_stat(label));
       await tester.pumpAndSettle();
 
-      final view = find.byType(RequestsView);
-      expect(view, findsOneWidget);
-      expect(
-        find.descendant(of: view, matching: find.byType(list)),
-        findsOneWidget,
-      );
+      expect(find.byType(view), findsOneWidget);
       expect(
         tester.getTopLeft(find.byType(SheetDragHandle)).dy,
         closeTo(_mobileSize.height * (1 - snapSheetDetents.first), 1),
@@ -208,13 +166,13 @@ void main() {
 
       await tester.tapAt(const Offset(200, 20));
       await tester.pumpAndSettle();
-      expect(view, findsNothing);
+      expect(find.byType(view), findsNothing);
     }
 
     await teardownCard(tester);
   });
 
-  testWidgets('the requests sheet keeps the newest request at its end while '
+  testWidgets('the requests sheet keeps the newest request at its top while '
       'it is dragged and requests arrive', (tester) async {
     final notifier = container.read(requestsProvider.notifier);
     var next = 0;
@@ -225,7 +183,7 @@ void main() {
     await tester.tap(_stat('Recent requests'));
     await tester.pumpAndSettle();
     final list = find.descendant(
-      of: find.byType(RecordFeedView<String>),
+      of: find.byType(TrackerInfoList),
       matching: find.byType(Scrollable),
     );
     ScrollPosition position() =>
@@ -246,28 +204,9 @@ void main() {
     }
     await gesture.up();
     await tester.pumpAndSettle();
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.pumpAndSettle();
 
     expect(position().pixels, position().maxScrollExtent);
     expect(find.textContaining('host-${next - 1}.test'), findsWidgets);
-
-    await teardownCard(tester);
-  });
-
-  testWidgets('a page pushed over the card and popped rebuilds none of it', (
-    tester,
-  ) async {
-    when(() => core.getConnectionCount()).thenAnswer((_) async => 34);
-    await pumpCard(tester);
-
-    expect(
-      await rebuildsWhileCovered<ConnectionStatsCard>(
-        tester,
-        find.byType(ConnectionStatsCard),
-      ),
-      0,
-    );
 
     await teardownCard(tester);
   });

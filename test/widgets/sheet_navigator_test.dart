@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:fl_clash/providers/app.dart';
-import 'package:flutter/widgets.dart';
+import 'package:fl_clash/ui/sheet.dart';
+import 'package:fl_clash/ui/sheet_navigator.dart';
+import 'package:fl_clash/ui/side_sheet.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prism_ui/prism_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_app.dart';
 
@@ -14,7 +16,7 @@ void main() {
 
   Widget pages(Widget child) => SheetPagesNavigator(
     onGenerateInitialRoutes: (_, _) => [
-      HostPageRoute<void>(builder: (_) => child),
+      MaterialPageRoute<void>(builder: (_) => child),
     ],
   );
 
@@ -22,12 +24,12 @@ void main() {
     return tester.pumpWidget(
       ProviderScope(
         overrides: [isMobileViewProvider.overrideWithValue(isMobileView)],
-        child: HostApp(
+        child: MaterialApp(
           builder: (context, child) => wrapAppScopes(context, child!),
           home: Navigator(
             key: hostKey,
             onGenerateInitialRoutes: (_, _) => [
-              HostPageRoute<void>(
+              MaterialPageRoute<void>(
                 builder: (_) => pages(
                   pages(
                     Builder(

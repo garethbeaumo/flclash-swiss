@@ -52,18 +52,18 @@ class StoreAction extends _$StoreAction {
         }
       }
     }
-    await Future.wait(
+    final clearResults = await Future.wait(
       profileIds.map((profileId) async {
         try {
-          await _core.clearEffect(profileId);
+          return await _core.clearEffect(profileId);
         } catch (error) {
-          commonPrint.log(
-            'clearEffect($profileId) failed: $error',
-            logLevel: LogLevel.warning,
-          );
+          return 'clearEffect($profileId) failed: $error';
         }
       }),
     );
+    for (final error in clearResults.where((error) => error.isNotEmpty)) {
+      commonPrint.log(error, logLevel: LogLevel.warning);
+    }
     await clearAppData();
     unawaited(ref.read(systemActionProvider.notifier).handleExit(false));
   }

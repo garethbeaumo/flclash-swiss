@@ -10,7 +10,7 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 const _recommendedKey = 'recommended';
@@ -316,7 +316,7 @@ class _IconPickerViewState extends ConsumerState<IconPickerView> {
     final isEmpty = _query.isNotEmpty
         ? searchSlivers.isEmpty
         : source == null && !isLoading;
-    return Scaffold(
+    return CommonScaffold(
       title: appLocalizations.icon,
       searchState: AppBarSearchState(onSearch: _handleSearch),
       iconActions: [
@@ -353,7 +353,7 @@ class _IconPickerViewState extends ConsumerState<IconPickerView> {
                       ? appLocalizations.noSearchResults
                       : appLocalizations.iconSetsEmptyTip,
                   illustration: _query.isNotEmpty
-                      ? Illustration.search
+                      ? NullStatusIllustration.search
                       : NullStatusIllustration.icons,
                 ),
               )
@@ -406,7 +406,7 @@ class _CurrentIcon extends StatelessWidget {
   Widget build(BuildContext context) {
     final description = _describe(context);
     final subtitle = description.subtitle;
-    return Card(
+    return CommonCard(
       radius: AppCorner.xl,
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -465,11 +465,14 @@ class IconGridScrollView extends StatefulWidget {
 }
 
 class _IconGridScrollViewState extends State<IconGridScrollView>
-    with ArrivalCacheExtentMixin<IconGridScrollView> {
+    with RouteSettledMixin<IconGridScrollView> {
+  @override
+  void didSettleRoute() => setState(() {});
+
   @override
   Widget build(BuildContext context) {
     return CustomScrollView(
-      scrollCacheExtent: arrivalCacheExtent,
+      scrollCacheExtent: arrivalScrollCacheExtent(routeSettled),
       slivers: widget.slivers,
     );
   }
@@ -547,19 +550,23 @@ class _IconTile extends StatelessWidget {
             Stack(
               clipBehavior: Clip.none,
               children: [
-                PressSurface(
-                  fill: context.raisedSurfaceLevel.colorOf(colorScheme),
+                Material(
+                  color: context.raisedSurfaceLevel.colorOf(colorScheme),
                   shape: AppShape.md,
-                  clipsChild: true,
-                  onPressed: onPressed,
-                  child: SizedBox.square(
-                    dimension: _iconPlateSize,
-                    child: Center(
-                      child: SizedBox.square(
-                        dimension: _iconSize,
-                        child: IconTheme.merge(
-                          data: const IconThemeData(size: _iconSize),
-                          child: CommonTargetIcon(src: icon.url),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    customBorder: AppShape.md,
+                    onTap: onPressed,
+                    onLongPress: onLongPress,
+                    child: SizedBox.square(
+                      dimension: _iconPlateSize,
+                      child: Center(
+                        child: SizedBox.square(
+                          dimension: _iconSize,
+                          child: IconTheme.merge(
+                            data: const IconThemeData(size: _iconSize),
+                            child: CommonTargetIcon(src: icon.url),
+                          ),
                         ),
                       ),
                     ),

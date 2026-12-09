@@ -9,14 +9,12 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/core.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
-import 'package:fl_clash/views/dashboard/layout.dart';
 import 'package:fl_clash/views/dashboard/style.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'card.dart';
-import 'traffic_beat.dart';
 
 @immutable
 class MemorySnapshot {
@@ -89,17 +87,21 @@ Future<MemorySnapshot> _readSnapshot(WidgetRef ref) async {
 class MemoryInfo extends ConsumerStatefulWidget {
   final MemoryReader? memoryReader;
 
-  const MemoryInfo({super.key, @visibleForTesting this.memoryReader});
+  /// One row of the desktop's device module rather than a module of its own.
+  final bool asRow;
+
+  const MemoryInfo({
+    super.key,
+    this.asRow = false,
+    @visibleForTesting this.memoryReader,
+  });
 
   @override
   ConsumerState<MemoryInfo> createState() => _MemoryInfoState();
 }
 
 class _MemoryInfoState extends ConsumerState<MemoryInfo>
-    with
-        WidgetsBindingObserver,
-        ActivePollingMixin<MemoryInfo>,
-        TrafficBeatMixin<MemoryInfo> {
+    with WidgetsBindingObserver, ActivePollingMixin<MemoryInfo> {
   final _memoryStateNotifier = ValueNotifier<MemorySnapshot>(
     const MemorySnapshot(),
   );
@@ -123,7 +125,7 @@ class _MemoryInfoState extends ConsumerState<MemoryInfo>
     if (memory == null || !isCurrent()) {
       return;
     }
-    showOnBeat(() => _memoryStateNotifier.value = memory);
+    _memoryStateNotifier.value = memory;
   }
 
   // The sheet outlives the card when a resize swaps the dashboard layout, so it
@@ -134,8 +136,8 @@ class _MemoryInfoState extends ConsumerState<MemoryInfo>
     }
     _detailOpen = true;
     stopPolling();
-    await showNestedSheet(
-      context,
+    await showSheet(
+      context: context,
       builder: (_) => MemoryDetailSheet(
         initial: _memoryStateNotifier.value,
         memoryReader: widget.memoryReader,
@@ -151,46 +153,30 @@ class _MemoryInfoState extends ConsumerState<MemoryInfo>
   @override
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
-    final density = DashboardDensityScope.of(context);
-    final mobile = !density.isDesktop;
-    final summary = ValueListenableBuilder(
-      valueListenable: _memoryStateNotifier,
-      builder: (_, memory, _) =>
-          _MemorySummary(memory: memory, density: density),
-    );
+    if (widget.asRow) {
+      return ValueListenableBuilder(
+        valueListenable: _memoryStateNotifier,
+        builder: (_, memory, _) => DashboardDetailRow(
+          label: appLocalizations.memoryShort,
+          value: dashboardTraffic(memory.total),
+          tooltip: appLocalizations.details(appLocalizations.memoryInfo),
+          onTap: _showDetail,
+        ),
+      );
+    }
     return DashboardCard(
       semanticLabel: appLocalizations.memoryInfo,
-      onTap: mobile ? _showDetail : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: mobile ? MainAxisSize.min : MainAxisSize.max,
         children: [
           DashboardCardHeader(
-            glyph: AppGlyphs.memory,
             title: appLocalizations.memoryInfo,
-            chevron: mobile,
-            trailing: [
-              if (!mobile)
-                Transform.translate(
-                  offset: const Offset(8, 0),
-                  child: DashboardIconButton(
-                    glyph: AppGlyphs.chevronForward,
-                    tooltip: appLocalizations.details(
-                      appLocalizations.memoryInfo,
-                    ),
-                    onPressed: _showDetail,
-                  ),
-                ),
-            ],
+            onTap: _showDetail,
           ),
-          SizedBox(
-            height: mobile
-                ? 12
-                : density.isCompact
-                ? 4
-                : 6,
+          ValueListenableBuilder(
+            valueListenable: _memoryStateNotifier,
+            builder: (_, memory, _) => _MemorySummary(memory: memory),
           ),
-          if (mobile) summary else Expanded(child: summary),
         ],
       ),
     );
@@ -198,83 +184,25 @@ class _MemoryInfoState extends ConsumerState<MemoryInfo>
 }
 
 class _MemorySummary extends StatelessWidget {
-  const _MemorySummary({required this.memory, required this.density});
+  const _MemorySummary({required this.memory});
 
   final MemorySnapshot memory;
-  final DashboardDensity density;
 
   @override
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
-    final colorScheme = context.colorScheme;
-    final mobile = !density.isDesktop;
-    final compact = density.isCompact;
     final total = memory.total.traffic;
-    final figure = mobile ? AppTextStyle.title1 : AppTextStyle.title2;
-    final parts = [
-      (
-        label: appLocalizations.app,
-        bytes: memory.app,
-        color: colorScheme.primary,
-      ),
-      (
-        label: appLocalizations.core,
-        bytes: memory.coreTotal,
-        color: DashboardColors.of(context).series2,
-      ),
-    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: mobile ? MainAxisSize.min : MainAxisSize.max,
+      spacing: 4,
       children: [
-        Text.rich(
-          TextSpan(
-            children: [
-              TextSpan(
-                text: total.value,
-                style: DashboardText.figure(context, figure),
-              ),
-              TextSpan(
-                text: ' ${total.unit}',
-                style: DashboardText.unit(context, AppTextStyle.footnote),
-              ),
-            ],
-          ),
+        DashboardFigure(value: total.value, unit: total.unit, size: 24),
+        Text(
+          '${appLocalizations.app} ${dashboardTraffic(memory.app)}'
+          ' · ${appLocalizations.core} ${dashboardTraffic(memory.coreTotal)}',
           maxLines: 1,
-        ),
-        if (mobile) const SizedBox(height: 14) else const Spacer(),
-        ProportionBar(
-          segments: [
-            for (final part in parts) (value: part.bytes, color: part.color),
-          ],
-        ),
-        SizedBox(height: compact ? 8 : 10),
-        Wrap(
-          spacing: 16,
-          runSpacing: 4,
-          children: [
-            for (final part in parts)
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                spacing: 6,
-                children: [
-                  DecoratedBox(
-                    decoration: ShapeDecoration(
-                      color: part.color,
-                      shape: AppShape.circle,
-                    ),
-                    child: const SizedBox.square(dimension: 8),
-                  ),
-                  Text(part.label, style: DashboardText.label(context)),
-                  Text(
-                    '${part.bytes.traffic.value} ${part.bytes.traffic.unit}',
-                    style: AppTextStyle.footnote
-                        .of(context, emphasized: true)
-                        .toTabular,
-                  ),
-                ],
-              ),
-          ],
+          overflow: TextOverflow.ellipsis,
+          style: DashboardText.label(context),
         ),
       ],
     );
@@ -317,7 +245,7 @@ class _MemoryDetailSheetState extends ConsumerState<MemoryDetailSheet>
   /// Resolves to the bytes freed.
   Future<int> _release() async {
     final before = _snapshot.total;
-    await ref.read(coreHandlerProvider).forceGc();
+    await ref.read(coreHandlerProvider).requestGc();
     if (!mounted) {
       return 0;
     }
@@ -336,7 +264,7 @@ class _MemoryDetailSheetState extends ConsumerState<MemoryDetailSheet>
     setState(() => _isReleasing = true);
     final appLocalizations = context.appLocalizations;
     String message;
-    var level = BannerLevel.success;
+    var level = MessageLevel.success;
     try {
       final (freed, _) = await (
         _release(),
@@ -351,13 +279,13 @@ class _MemoryDetailSheetState extends ConsumerState<MemoryDetailSheet>
         logLevel: coreFailureLogLevel(error),
       );
       message = appLocalizations.releaseMemoryFailed;
-      level = BannerLevel.error;
+      level = MessageLevel.error;
     }
     if (!mounted) {
       return;
     }
     setState(() => _isReleasing = false);
-    dialogs.showBanner(message, level: level);
+    context.showNotifier(message, level: level);
   }
 
   List<Widget> _appItems(
@@ -415,7 +343,7 @@ class _MemoryDetailSheetState extends ConsumerState<MemoryDetailSheet>
   @override
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
-    return Scaffold(
+    return CommonScaffold(
       title: appLocalizations.memoryInfo,
       actions: [
         AppBarActionButton(
@@ -428,7 +356,7 @@ class _MemoryDetailSheetState extends ConsumerState<MemoryDetailSheet>
         ),
       ],
       body: ListView(
-        padding: context.listInsets.page().copyWith(
+        padding: const EdgeInsets.symmetric(horizontal: 16).copyWith(
           top: context.contentTopPadding,
           bottom: 20 + context.bottomInset,
         ),
@@ -498,6 +426,9 @@ class _MemorySection extends StatelessWidget {
 class _MemoryOverview extends StatelessWidget {
   const _MemoryOverview({required this.snapshot});
 
+  /// The optical edge of the xl-radius cards, not their geometric one.
+  static const _inset = 5.0;
+
   final MemorySnapshot snapshot;
 
   @override
@@ -506,9 +437,7 @@ class _MemoryOverview extends StatelessWidget {
     final colorScheme = context.colorScheme;
     final total = snapshot.total.traffic;
     return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: context.listInsets.leading,
-      ).copyWith(top: infoSectionContentGap),
+      padding: const EdgeInsets.fromLTRB(_inset, 8, _inset, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -539,12 +468,12 @@ class _MemoryOverview extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
-          ProportionBar(
+          _MemoryBar(
             segments: [
-              (value: snapshot.app, color: colorScheme.primary),
+              (bytes: snapshot.app, color: colorScheme.primary),
               (
-                value: snapshot.coreTotal,
-                color: DashboardColors.of(context).series2,
+                bytes: snapshot.coreTotal,
+                color: context.colorScheme.onSurfaceVariant,
               ),
             ],
           ),
@@ -558,6 +487,65 @@ class _MemoryOverview extends StatelessWidget {
                 .copyWith(color: colorScheme.onSurfaceVariant),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _MemoryBar extends StatelessWidget {
+  const _MemoryBar({required this.segments});
+
+  static const _gap = 2.0;
+
+  final List<({int bytes, Color color})> segments;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = context.motionDuration(commonDuration);
+    final total = segments.fold(
+      0,
+      (sum, segment) => sum + max(0, segment.bytes),
+    );
+    return ClipRSuperellipse(
+      borderRadius: AppRadius.full,
+      child: SizedBox(
+        height: 8,
+        child: total == 0
+            ? ColoredBox(color: DashboardColors.of(context).line)
+            : Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (index, segment) in segments.indexed) ...[
+                    if (index > 0)
+                      AnimatedContainer(
+                        duration: duration,
+                        curve: Easing.standard,
+                        width:
+                            segment.bytes > 0 &&
+                                segments
+                                    .take(index)
+                                    .any((previous) => previous.bytes > 0)
+                            ? _gap
+                            : 0,
+                      ),
+                    // Whole percents, so the drift between two polls does not
+                    // replay the animation every time.
+                    TweenAnimationBuilder<double>(
+                      tween: Tween(
+                        end: (max(0, segment.bytes) * 100 / total)
+                            .roundToDouble(),
+                      ),
+                      duration: duration,
+                      curve: Easing.standard,
+                      builder: (_, percent, child) => Expanded(
+                        flex: (percent * 100).round(),
+                        child: child!,
+                      ),
+                      child: ColoredBox(color: segment.color),
+                    ),
+                  ],
+                ],
+              ),
       ),
     );
   }

@@ -4,13 +4,11 @@ import 'package:fl_clash/views/dashboard/layout.dart';
 import 'package:fl_clash/views/dashboard/widgets/card.dart';
 import 'package:fl_clash/views/dashboard/widgets/intranet_ip.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prism_ui/common_button.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/test_app.dart';
-import '../../helpers/host_scaffold.dart';
 
 void main() {
   late ProviderContainer container;
@@ -34,7 +32,7 @@ void main() {
         container: container,
         child: TestApp(
           locale: const Locale('en'),
-          child: HostScaffold(
+          child: Scaffold(
             body: Align(
               alignment: Alignment.topLeft,
               child: SizedBox(
@@ -60,13 +58,13 @@ void main() {
     await pumpCard(tester);
 
     expect(find.text('192.168.1.23'), findsOneWidget);
-    expect(find.text('Disabled'), findsOneWidget);
+    expect(find.text('Off'), findsOneWidget);
 
     await tester.tap(find.byType(DashboardSwitch));
     await tester.pump();
 
     expect(container.read(patchClashConfigProvider).allowLan, isTrue);
-    expect(find.text('Port 7890'), findsOneWidget);
+    expect(find.text('On'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -86,7 +84,7 @@ void main() {
     );
     await pumpCard(tester);
 
-    await tester.tap(find.byTooltip('Copy'));
+    await tester.tap(find.byType(DashboardCardHeader));
     await tester.pump();
     expect(copied, '192.168.1.23');
 
@@ -94,7 +92,7 @@ void main() {
         .read(patchClashConfigProvider.notifier)
         .update((state) => state.copyWith(allowLan: true));
     await tester.pump();
-    await tester.tap(find.byTooltip('Copy'));
+    await tester.tap(find.byType(DashboardCardHeader));
     await tester.pump();
     expect(copied, '192.168.1.23:7890');
     await tester.pumpAndSettle();
@@ -105,13 +103,12 @@ void main() {
     await pumpCard(tester, density: DashboardDensity.mobile);
 
     expect(find.text('No network'), findsOneWidget);
-    final copy = tester.widget<IconButton>(
-      find.ancestor(
-        of: find.byTooltip('Copy'),
-        matching: find.byType(IconButton),
-      ),
+    expect(
+      tester
+          .widget<DashboardCardHeader>(find.byType(DashboardCardHeader))
+          .onTap,
+      isNull,
     );
-    expect(copy.onPressed, isNull);
     expect(tester.takeException(), isNull);
   });
 }

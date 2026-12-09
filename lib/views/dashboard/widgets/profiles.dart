@@ -4,18 +4,14 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
-import 'package:fl_clash/state.dart';
-import 'package:fl_clash/ui/icons/icons.dart';
-import 'package:fl_clash/views/dashboard/layout.dart';
 import 'package:fl_clash/views/dashboard/style.dart';
 import 'package:fl_clash/views/profiles/custom/custom.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'card.dart';
 import 'profile_detail.dart';
-import 'package:prism_ui/prism_ui.dart';
 
 typedef _Usage = ({int used, int total, double share});
 
@@ -31,6 +27,13 @@ _Usage? _usageOf(Profile? profile) {
     share: (used / info.total).clamp(0.0, 1.0).toDouble(),
   );
 }
+
+/// The profile's name and how much of its traffic is used.
+String profileSummary(Profile profile) => [
+  profile.realLabel,
+  if (_usageOf(profile) case final usage?)
+    '${dashboardTraffic(usage.used)} / ${dashboardTraffic(usage.total)}',
+].join(' · ');
 
 DateTime? _expiryOf(Profile? profile) {
   final expire = profile?.subscriptionInfo?.expire ?? 0;
@@ -56,157 +59,112 @@ void _openProfile(BuildContext context, Profile? profile) {
 
 const _nearlyUsedShare = 0.9;
 
-String _percentOf(double share) => '${(share * 100).round()}%';
-
 String _sourceOf(BuildContext context, ProfileType type) => switch (type) {
   ProfileType.url => context.appLocalizations.remote,
   ProfileType.file => context.appLocalizations.local,
   ProfileType.custom => context.appLocalizations.custom,
 };
 
+/// The profile in use by name, over the share of its plan it has used and
+/// the days it has left; red once either runs short.
 class ProfilesCard extends ConsumerWidget {
   const ProfilesCard({super.key});
 
   static const _soonDays = 7;
+  static const _bar = 4.0;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final density = DashboardDensityScope.of(context);
-    final mobile = !density.isDesktop;
-    final compact = density.isCompact;
     final appLocalizations = context.appLocalizations;
+    final colors = DashboardColors.of(context);
     final profile = ref.watch(currentProfileProvider);
-    final switchable = ref.watch(
-      profilesProvider.select((profiles) => profiles.length > 1),
-    );
     final usage = _usageOf(profile);
     final expiry = _expiryOf(profile);
-    final updatedAt = profile?.lastUpdateDate;
     final label = DashboardText.label(context);
-    final figure = mobile
-        ? AppTextStyle.title3
-        : (compact ? AppTextStyle.callout : AppTextStyle.headline);
-    final name = mobile || !compact
-        ? AppTextStyle.headline
-        : AppTextStyle.callout;
-    final endText = switch ((profile, expiry)) {
-      (_, final expiry?) => appLocalizations.profileDaysLeft(_daysLeft(expiry)),
-      (final profile?, null) => _sourceOf(context, profile.type),
-      _ => null,
+    final start = switch ((profile, usage)) {
+      (_, final usage?) =>
+        '${dashboardTraffic(usage.used)} / ${dashboardTraffic(usage.total)}',
+      (final profile?, null) =>
+        profile.lastUpdateDate?.getLastUpdateTimeDesc(context) ?? '',
+      _ => '',
     };
-    final Widget? end = switch ((endText, expiry)) {
-      (final text?, final expiry?) => Tooltip(
+    final soon = expiry != null && _daysLeft(expiry) <= _soonDays;
+    final end = switch ((profile, expiry)) {
+      (_, final expiry?) => Tooltip(
         message: _expiryText(context, expiry),
         child: Text(
-          text,
+          appLocalizations.profileDaysLeft(_daysLeft(expiry)),
           maxLines: 1,
-          style: _daysLeft(expiry) <= _soonDays
-              ? label.copyWith(color: DashboardColors.of(context).warn)
-              : label,
+          style: soon ? label.copyWith(color: colors.stop) : label,
         ),
       ),
-      (final text?, null) => Text(text, maxLines: 1, style: label),
+      (final profile?, null) => Text(
+        _sourceOf(context, profile.type),
+        maxLines: 1,
+        style: label,
+      ),
       _ => null,
     };
-    final sync = profile != null && profile.type == ProfileType.url
-        ? _SyncButton(profile: profile)
-        : null;
-    final nameRow = Row(
-      children: [
-        Flexible(
-          child: EmojiText(
-            profile?.realLabel ?? appLocalizations.addProfile,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: name.of(context, emphasized: true),
-          ),
-        ),
-        if (profile != null && switchable)
-          SizedBox(
-            height: name.leading,
-            child: DashboardIconButton(
-              glyph: AppGlyphs.swap,
-              tooltip: appLocalizations.switchProfile,
-              onPressed: () => showProfilesSheet(context),
-            ),
-          ),
-      ],
-    );
     return DashboardCard(
       semanticLabel: appLocalizations.profile,
-      onTap: mobile || profile == null
-          ? () => _openProfile(context, profile)
-          : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: mobile ? MainAxisSize.min : MainAxisSize.max,
         children: [
           DashboardCardHeader(
-            glyph: AppGlyphs.profiles,
             title: appLocalizations.profile,
-            chevron: mobile,
-            trailing: [
-              if (mobile)
-                ?sync
-              else
-                Transform.translate(
-                  offset: const Offset(8, 0),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ?sync,
-                      DashboardIconButton(
-                        glyph: AppGlyphs.chevronForward,
-                        tooltip: appLocalizations.details(
-                          appLocalizations.profile,
-                        ),
-                        onPressed: () => _openProfile(context, profile),
-                      ),
-                    ],
+            onTap: () => showProfilesSheet(context),
+          ),
+          const SizedBox(height: 20),
+          FocusRing(
+            shape: AppShape.none,
+            standsOff: true,
+            child: InkWell(
+              customBorder: AppShape.none,
+              onTap: () => _openProfile(context, profile),
+              child: EmojiText(
+                profile?.realLabel ?? appLocalizations.addProfile,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: DashboardText.heading(context),
+              ),
+            ),
+          ),
+          if (usage != null) ...[
+            const SizedBox(height: 12),
+            SizedBox(
+              height: _bar,
+              child: ColoredBox(
+                color: colors.line,
+                child: FractionallySizedBox(
+                  alignment: AlignmentDirectional.centerStart,
+                  widthFactor: usage.share,
+                  child: ColoredBox(
+                    color: usage.share >= _nearlyUsedShare
+                        ? colors.stop
+                        : context.colorScheme.onSurface,
                   ),
                 ),
-            ],
-          ),
-          SizedBox(height: mobile ? 12 : 10),
-          if (compact && end != null)
-            DashboardCappedRow(spacing: _rowGap, start: nameRow, end: end)
-          else
-            nameRow,
-          if (profile != null && !compact)
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final time = updatedAt?.getLastUpdateTimeDesc(context);
-                final updated = time == null
-                    ? null
-                    : appLocalizations.profileUpdatedAt(time);
-                final fits =
-                    updated == null ||
-                    _widthOf(updated, label) +
-                            _rowGap +
-                            _widthOf(endText ?? '', label) <=
-                        constraints.maxWidth;
-                return Row(
-                  spacing: _rowGap,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        (fits ? updated : time) ?? '',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: label,
-                      ),
-                    ),
-                    ?end,
-                  ],
-                );
-              },
+              ),
             ),
+          ],
           if (profile != null) ...[
-            if (mobile) const SizedBox(height: 14) else const Spacer(),
-            if (usage != null)
-              _UsageMeter(usage: usage, figure: figure, gap: mobile ? 8 : 6)
-            else
-              _ConfigStats(figure: figure),
+            const SizedBox(height: 12),
+            Row(
+              spacing: 16,
+              children: [
+                Expanded(
+                  child: Text(
+                    start,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: usage == null
+                        ? label
+                        : label.copyWith(color: context.colorScheme.onSurface),
+                  ),
+                ),
+                ?end,
+              ],
+            ),
           ],
         ],
       ),
@@ -214,233 +172,82 @@ class ProfilesCard extends ConsumerWidget {
   }
 }
 
-const _rowGap = 12.0;
-
-double _widthOf(String text, TextStyle style) =>
-    globalState.measure.computeTextSize(Text(text, style: style)).width;
-
-class _SyncButton extends ConsumerWidget {
-  const _SyncButton({required this.profile});
-
-  final Profile profile;
+class ProfileExpiryNotice extends ConsumerWidget {
+  const ProfileExpiryNotice({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isUpdating = ref.watch(isUpdatingProvider(profile.updatingKey));
-    if (isUpdating) {
-      return const SizedBox.square(
-        dimension: 32,
-        child: Center(child: ActivityIndicator(size: 18)),
-      );
+    final profile = ref.watch(currentProfileProvider);
+    final expiry = _expiryOf(profile);
+    if (profile == null || expiry == null || _daysLeft(expiry) > 7) {
+      return const SizedBox.shrink();
     }
-    return DashboardIconButton(
-      glyph: AppGlyphs.sync,
-      tooltip: context.appLocalizations.update,
-      onPressed: () => syncProfile(ref, profile),
-    );
-  }
-}
-
-class _ConfigStats extends ConsumerStatefulWidget {
-  const _ConfigStats({required this.figure});
-
-  final AppTextStyle figure;
-
-  @override
-  ConsumerState<_ConfigStats> createState() => _ConfigStatsState();
-}
-
-class _ConfigStatsState extends ConsumerState<_ConfigStats>
-    with ConfigCountsWatch<_ConfigStats> {
-  @override
-  Widget build(BuildContext context) {
-    watchConfigCounts();
-    final providers = ref.watch(providersProvider);
-    final appLocalizations = context.appLocalizations;
-    final stats = switch (configCounts) {
-      final counts? => profileStatsOf(counts, providers),
-      null => null,
-    };
-    final figure = DashboardText.figure(
-      context,
-      widget.figure,
-    ).copyWith(letterSpacing: 0);
-    final label = DashboardText.label(context);
-    Widget item(int? value, String name) => Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (value != null)
-          Text(dashboardCount(value), maxLines: 1, style: figure)
-        else if (configCountsFailed)
-          Text('—', maxLines: 1, style: figure)
-        else
-          SkeletonText(width: widget.figure.size * 1.5, style: figure),
-        Text(name, maxLines: 1, style: label),
-      ],
-    );
-    return LayoutBuilder(
-      // The minimum width lets spaceBetween spread the row inside FittedBox.
-      builder: (context, constraints) => FittedBox(
-        fit: BoxFit.scaleDown,
-        alignment: AlignmentDirectional.centerStart,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minWidth: constraints.maxWidth),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            spacing: 16,
-            children: [
-              item(stats?.groups, appLocalizations.proxyGroup),
-              item(stats?.proxies, appLocalizations.proxies),
-              item(stats?.rules, appLocalizations.rules),
-            ],
+    final localizations = context.appLocalizations;
+    final colors = DashboardColors.of(context);
+    final message = expiry.isBefore(DateTime.now())
+        ? localizations.profileExpiredNotice(profile.realLabel)
+        : localizations.profileExpiryNotice(
+            profile.realLabel,
+            _daysLeft(expiry),
+          );
+    final usage = _usageOf(profile);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Semantics(
+        button: true,
+        label: '$message, ${localizations.updateProfileAction}',
+        excludeSemantics: true,
+        child: FocusRing(
+          shape: AppShape.none,
+          standsOff: true,
+          child: InkWell(
+            customBorder: AppShape.none,
+            onTap: () {
+              if (profile.type == ProfileType.url) {
+                syncProfile(ref, profile);
+              } else {
+                showProfileDetailSheet(context);
+              }
+            },
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 44),
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: colors.stop, width: 2)),
+              ),
+              child: Row(
+                spacing: 16,
+                children: [
+                  SizedBox.square(
+                    dimension: 8,
+                    child: ColoredBox(color: colors.stop),
+                  ),
+                  Expanded(
+                    child: Wrap(
+                      spacing: 16,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(message, style: DashboardText.value(context)),
+                        if (usage != null)
+                          Text(
+                            '${localizations.usedShort} ${dashboardTraffic(usage.used)} / '
+                            '${dashboardTraffic(usage.total)}',
+                            style: DashboardText.label(context),
+                          ),
+                      ],
+                    ),
+                  ),
+                  Text(
+                    '${localizations.updateProfileAction} →',
+                    style: DashboardText.value(context, color: colors.stop),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
     );
   }
-}
-
-class _UsageMeter extends StatelessWidget {
-  const _UsageMeter({
-    required this.usage,
-    required this.figure,
-    required this.gap,
-  });
-
-  final _Usage usage;
-  final AppTextStyle figure;
-  final double gap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final percent = DashboardText.figure(
-              context,
-              figure,
-            ).copyWith(letterSpacing: 0);
-            final unit = DashboardText.unit(context, AppTextStyle.footnote);
-            final used = ' ${context.appLocalizations.usedShort}';
-            final traffic =
-                '${dashboardTraffic(usage.used)} / ${dashboardTraffic(usage.total)}';
-            final trafficStyle = AppTextStyle.footnote
-                .of(context)
-                .toTabular
-                .copyWith(color: context.colorScheme.onSurfaceVariant);
-            final showUnit =
-                _widthOf(_percentOf(usage.share), percent) +
-                    _widthOf(used, unit) +
-                    _rowGap +
-                    _widthOf(traffic, trafficStyle) <=
-                constraints.maxWidth;
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              spacing: _rowGap,
-              children: [
-                Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(text: _percentOf(usage.share), style: percent),
-                      if (showUnit) TextSpan(text: used, style: unit),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: Text(
-                    traffic,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.end,
-                    style: trafficStyle,
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
-        SizedBox(height: gap),
-        SizedBox(
-          height: 12,
-          child: CustomPaint(
-            painter: _WavyProgressPainter(
-              value: usage.share,
-              active: usage.share >= _nearlyUsedShare
-                  ? DashboardColors.of(context).warn
-                  : context.colorScheme.primary,
-              track: DashboardColors.of(context).tone2,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// The M3 Expressive wavy linear indicator: a wave up to [value], a gap,
-/// then a flat track ending in a stop dot.
-class _WavyProgressPainter extends CustomPainter {
-  const _WavyProgressPainter({
-    required this.value,
-    required this.active,
-    required this.track,
-  });
-
-  static const _stroke = 4.0;
-  static const _amplitude = 3.0;
-  static const _wavelength = 12.0;
-  static const _gap = 6.0;
-  static const _stop = 4.0;
-
-  final double value;
-  final Color active;
-  final Color track;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final mid = size.height / 2;
-    const start = _stroke / 2;
-    final end = size.width - _stroke / 2;
-    final split = start + (end - start) * value;
-    final paint = Paint()
-      ..strokeWidth = _stroke
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
-    if (value > 0) {
-      final wave = Path()..moveTo(start, mid);
-      for (var x = start; x <= split; x += 1) {
-        wave.lineTo(
-          x,
-          mid + _amplitude * math.sin((x - start) / _wavelength * 2 * math.pi),
-        );
-      }
-      canvas.drawPath(wave, paint..color = active);
-    }
-    final trackStart = value > 0 ? split + _gap + _stroke : start;
-    if (trackStart < end - _stop) {
-      canvas.drawLine(
-        Offset(trackStart, mid),
-        Offset(end - _stop - _gap, mid),
-        paint..color = track,
-      );
-    }
-    if (value < 1) {
-      canvas.drawCircle(
-        Offset(end - _stop / 2, mid),
-        _stop / 2,
-        Paint()..color = active,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_WavyProgressPainter oldDelegate) =>
-      oldDelegate.value != value ||
-      oldDelegate.active != active ||
-      oldDelegate.track != track;
 }

@@ -4,7 +4,7 @@ import 'package:fl_clash/models/clash_config.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class AddedRulesView extends ConsumerStatefulWidget {
@@ -32,10 +32,9 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
   }
 
   Future<void> _handleAddOrUpdate([Rule? rule]) async {
-    final exits = customExitsOf(ref.read(globalRulesProvider).value ?? []);
     final res = await showFormSheet<Rule>(
       context: context,
-      builder: (_) => RuleForm(rule: rule, exits: exits),
+      builder: (_) => RuleForm(rule: rule),
     );
     if (res == null || !mounted) {
       return;
@@ -44,8 +43,8 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
   }
 
   void _handleQuickActions() {
-    showNestedSheet<void>(
-      context,
+    showSheet<void>(
+      context: context,
       builder: (_) => RulePresetSheet(
         onAdd: (rules) => ref.read(globalRulesProvider.notifier).putAll(rules),
       ),
@@ -112,14 +111,14 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
         tooltip: appLocalizations.selectAll,
       ),
     ];
-    return PopGuard(
+    return CommonPopScope(
       onPop: isSelecting
           ? (_) {
               ref.read(itemsProvider(_key).notifier).value = {};
               return false;
             }
           : null,
-      child: Scaffold(
+      child: CommonScaffold(
         title: appLocalizations.addedRules,
         searchState: AppBarSearchState(onSearch: _handleSearch),
         actions: [
@@ -149,20 +148,21 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
           ),
           child: Builder(
             builder: (context) => isSearching
-                ? PrismListView(
+                ? ListView.builder(
                     padding: _listPadding(context),
                     itemBuilder: (_, index) =>
                         _buildRuleItem(rules, index, selectedRules),
                     itemExtent: ruleItemHeight,
                     itemCount: rules.length,
                   )
-                : PrismReorderableListView(
+                : ReorderableList(
                     padding: _listPadding(context),
-                    itemBuilder: (_, index) => ReorderDragStartListener(
-                      key: ObjectKey(rules[index]),
-                      index: index,
-                      child: _buildRuleItem(rules, index, selectedRules),
-                    ),
+                    itemBuilder: (_, index) =>
+                        ReorderableDelayedDragStartListener(
+                          key: ObjectKey(rules[index]),
+                          index: index,
+                          child: _buildRuleItem(rules, index, selectedRules),
+                        ),
                     proxyDecorator: (child, index, animation) =>
                         commonProxyDecorator(
                           _buildRuleItem(rules, index, selectedRules),
@@ -194,6 +194,7 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
       key: ObjectKey(rule),
       position: ItemPosition.get(index, rules.length),
       child: RuleItem(
+        hasMatch: true,
         isEditing: selected.isNotEmpty,
         rule: rule,
         isSelected: selected.contains(rule.id),

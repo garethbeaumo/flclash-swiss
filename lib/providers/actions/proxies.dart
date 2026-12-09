@@ -198,9 +198,9 @@ class ProxiesAction extends _$ProxiesAction {
         logLevel: coreFailureLogLevel(error),
       );
       profilesAction.updateCurrentSelectedMap(groupName, rollbackName);
-      dialogs.showBanner(
+      dialogs.showNotifier(
         currentAppLocalizations.changeProxyFailedTip,
-        level: BannerLevel.error,
+        level: MessageLevel.error,
       );
       return;
     }
@@ -219,11 +219,9 @@ class ProxiesAction extends _$ProxiesAction {
         logLevel: coreFailureLogLevel(error),
       );
     }
-    // After the reset, which closes the probes out through the tunnel too.
-    ref.read(routeTrackerProvider.notifier).markPicked();
   }
 
-  Future<void> updateProvider(
+  Future<String> updateProvider(
     ExternalProvider provider, {
     bool showLoading = false,
   }) async {
@@ -238,12 +236,16 @@ class ProxiesAction extends _$ProxiesAction {
       );
       final ruleSet = await clashProvidersAction.remoteProviderOf(provider);
       if (ruleSet != null && !await clashProvidersAction.syncRemote(ruleSet)) {
-        return;
+        return '';
       }
-      await _core.updateExternalProvider(provider.name);
+      final message = await _core.updateExternalProvider(
+        providerName: provider.name,
+      );
+      if (message.isNotEmpty) return message;
       ref
           .read(providersProvider.notifier)
           .setProvider(await _core.getExternalProvider(provider.name));
+      return '';
     } finally {
       if (operation != null) {
         ref
@@ -253,7 +255,7 @@ class ProxiesAction extends _$ProxiesAction {
     }
   }
 
-  Future<void> sideLoadExternalProvider(
+  Future<String> sideLoadExternalProvider(
     ExternalProvider provider,
     String data, {
     bool showLoading = false,
@@ -264,13 +266,15 @@ class ProxiesAction extends _$ProxiesAction {
               .start(provider.updatingKey, scope: UpdatingScope.core)
         : null;
     try {
-      await _core.sideLoadExternalProvider(
+      final message = await _core.sideLoadExternalProvider(
         providerName: provider.name,
         data: data,
       );
+      if (message.isNotEmpty) return message;
       ref
           .read(providersProvider.notifier)
           .setProvider(await _core.getExternalProvider(provider.name));
+      return '';
     } finally {
       if (operation != null) {
         ref
@@ -298,7 +302,7 @@ class ProxiesAction extends _$ProxiesAction {
       groupNames: groupNames.toSet(),
     );
     if (added == null) {
-      dialogs.showBanner(appLocalizations.alreadyInLocalProxies(name));
+      dialogs.showNotifier(appLocalizations.alreadyInLocalProxies(name));
       return;
     }
     final order = indexing.generateKeyBetween(
@@ -308,7 +312,7 @@ class ProxiesAction extends _$ProxiesAction {
     await database.customProxies.put(
       CustomProxy.fromDefinition(added).copyWith(order: order).toCompanion(),
     );
-    dialogs.showBanner(appLocalizations.addedToLocalProxies(name));
+    dialogs.showNotifier(appLocalizations.addedToLocalProxies(name));
   }
 
   Future<void> proxyDelayTest(Proxy proxy, [String? testUrl]) {
@@ -436,14 +440,12 @@ class ProxiesAction extends _$ProxiesAction {
       _scheduleDelayFlush();
     }
     try {
-      final delay = await _core.testDelay(
-        TestDelayParams(
-          proxyName: target.proxyName,
-          testUrl: target.testUrl,
-          timeout: job.timeout.inMilliseconds,
-        ),
+      final delay = await _core.getDelay(
+        target.testUrl,
+        target.proxyName,
+        job.timeout,
       );
-      if (!job.cancelled) {
+      if (delay != null && !job.cancelled) {
         setDelay(delay);
       }
     } catch (error) {

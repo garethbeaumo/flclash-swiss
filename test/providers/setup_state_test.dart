@@ -59,15 +59,16 @@ void main() {
     expect(state.profileProviders, {'Sub': subscription.id});
   });
 
-  testWidgets('a custom setup leaves the extension out but keeps its exits', (
+  testWidgets('a custom setup leaves the extension of its profile out', (
     tester,
   ) async {
     const profile = Profile(
       id: 1,
       type: ProfileType.custom,
       autoUpdateDuration: Duration.zero,
+      extendType: ExtendType.script,
       scriptId: 5,
-      exitTargets: {'PROXY': 'Proxy'},
+      matchTarget: 'Proxy',
     );
     await testDatabase.profilesDao.putAll([profile.toCompanion()]);
     await testDatabase.scripts.put(
@@ -100,7 +101,7 @@ void main() {
     final state = await container.read(setupStateProvider(profile.id).future);
 
     expect(state.script, isNull);
-    expect(state.exitTargets, {'PROXY': 'Proxy'});
+    expect(state.matchTarget, isNull);
     expect(state.addedRules, isEmpty);
     expect(state.rules.map((rule) => rule.id), [11]);
   });

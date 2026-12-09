@@ -20,7 +20,7 @@ String _resolve(String uri, String from) {
     return 'lib/${uri.substring('package:fl_clash/'.length)}';
   }
   if (uri.startsWith('dart:') || uri.startsWith('package:')) return uri;
-  return p.normalize(p.join(p.dirname(from), uri));
+  return p.posix.normalize(p.posix.join(p.posix.dirname(from), uri));
 }
 
 bool _isStateManagement(String uri) =>
@@ -67,17 +67,17 @@ void main() {
     final offenders = <String>[];
     for (final entity in directory.listSync(recursive: true)) {
       if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      final chain = _escape(p.relative(entity.path));
+      final chain = _escape(entity.uri.toFilePath(windows: false));
       if (chain != null) offenders.add(chain.join(' -> '));
     }
     expect(
       offenders,
       isEmpty,
       reason:
-          'lib/ui holds what FlClash adds to prism_ui and knows nothing of the '
-          'app either. It may use lib/common files whose own imports stay out '
-          'of the app, never the lib/common/common.dart barrel, and gets app '
-          'state through ViewScope, MeasureScope and UiLocalizations instead:\n'
+          'lib/ui holds the components that know nothing of the app. It may '
+          'use lib/common files whose own imports stay out of the app, never '
+          'the lib/common/common.dart barrel, and gets app state through '
+          'ViewScope, MeasureScope and UiLocalizations instead:\n'
           '${offenders.join('\n')}',
     );
   });

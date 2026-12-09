@@ -7,7 +7,6 @@ import 'package:fl_clash/core/desktop/rpc_client.dart';
 import 'package:fl_clash/core/event.dart';
 import 'package:fl_clash/core/method.dart';
 import 'package:fl_clash/core/spill.dart';
-import 'package:fl_clash/models/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart';
 
@@ -21,31 +20,6 @@ Future<Map<String, Object?>> _sentRequest(
   return jsonDecode(transport.sentMessages.single) as Map<String, Object?>;
 }
 
-Uint8List _connectionsFrame(Object? id, int count) {
-  final frame = utf8.encode(
-    jsonEncode({
-      'id': id,
-      'result': {
-        'connections': [
-          for (var index = 0; index < count; index++)
-            {
-              'id': 'connection-$index',
-              'start': '2026-01-01T00:00:00Z',
-              'metadata': {'network': 'tcp', 'host': 'host-$index.example.com'},
-              'chains': ['proxy'],
-              'rule': 'MATCH',
-              'rulePayload': '',
-            },
-        ],
-      },
-    }),
-  );
-  expect(frame.length, greaterThanOrEqualTo(coreIsolateDecodeBytes));
-  return frame;
-}
-
-Object? _connectionCount(Object? result) => trackerInfosOf(result).length;
-
 void main() {
   test('reads a response the Core spilled to a file', () async {
     final home = Directory.systemTemp.createTempSync('rpc_spill');
@@ -53,7 +27,9 @@ void main() {
     await useAppPaths(home);
     final transport = FakeDesktopCoreTransport.connected();
     final client = CoreRpcClient(transport);
-    final invocation = client.invoke(method: CoreMethod.configRead);
+    final invocation = client.invoke<Map<String, dynamic>>(
+      method: CoreMethod.getConfig,
+    );
     final request = await _sentRequest(transport);
     final file = File(join(home.path, coreSpillDirectoryName, '1.json'))
       ..createSync(recursive: true)
@@ -75,7 +51,7 @@ void main() {
   test('correlates a response and ignores a late duplicate', () async {
     final transport = FakeDesktopCoreTransport.connected();
     final client = CoreRpcClient(transport);
-    final invocation = client.invoke(method: CoreMethod.coreInitialized);
+    final invocation = client.invoke<bool>(method: CoreMethod.getIsInit);
     final request = await _sentRequest(transport);
 
     transport.addJson({'id': request['id'], 'result': true});
@@ -91,7 +67,7 @@ void main() {
   test('disconnect fails every pending request exactly once', () async {
     final transport = FakeDesktopCoreTransport.connected();
     final client = CoreRpcClient(transport);
-    final invocation = client.invoke(method: CoreMethod.coreInitialized);
+    final invocation = client.invoke<bool>(method: CoreMethod.getIsInit);
     await _sentRequest(transport);
 
     transport.disconnect(1);
@@ -111,78 +87,10 @@ void main() {
     await transport.close();
   });
 
-  test(
-    'decodes a large response in an isolate ahead of a later disconnect',
-    () async {
-      final transport = FakeDesktopCoreTransport.connected();
-      final client = CoreRpcClient(transport);
-      final invocation = client.invoke(method: CoreMethod.connectionList);
-      final request = await _sentRequest(transport);
-      final frame = _connectionsFrame(request['id'], 600);
-
-      transport.addFrame(frame);
-      transport.disconnect(1);
-
-      final result = await invocation;
-      expect(
-        result,
-        isA<List<TrackerInfo>>().having((l) => l.length, 'length', 600),
-      );
-      expect(client.pendingCount, 0);
-      await client.close();
-      await transport.close();
-    },
-  );
-
-  test(
-    'a disconnect held behind a large response spares the next connection',
-    () async {
-      final transport = FakeDesktopCoreTransport.connected();
-      final client = CoreRpcClient(transport);
-      final listing = client.invoke(method: CoreMethod.connectionList);
-      final request = await _sentRequest(transport);
-
-      transport.addFrame(_connectionsFrame(request['id'], 20000));
-      transport.disconnect(1);
-      await pumpEventQueue();
-      transport.connect(generation: 2);
-      final initialized = client.invoke(method: CoreMethod.coreInitialized);
-      await pumpEventQueue();
-      final next =
-          jsonDecode(transport.sentMessages.last) as Map<String, Object?>;
-      transport.addJson({'id': next['id'], 'result': true});
-
-      expect(await initialized, isTrue);
-      expect(
-        await listing,
-        isA<List<TrackerInfo>>().having((l) => l.length, 'length', 20000),
-      );
-      expect(client.pendingCount, 0);
-      await client.close();
-      await transport.close();
-    },
-  );
-
-  test('runs a request\'s own model on a large response', () async {
-    final transport = FakeDesktopCoreTransport.connected();
-    final client = CoreRpcClient(transport);
-    final invocation = client.invoke(
-      method: CoreMethod.connectionList,
-      model: _connectionCount,
-    );
-    final request = await _sentRequest(transport);
-
-    transport.addFrame(_connectionsFrame(request['id'], 600));
-
-    expect(await invocation, 600);
-    await client.close();
-    await transport.close();
-  });
-
   test('maps a Core error envelope to CoreMethodException', () async {
     final transport = FakeDesktopCoreTransport.connected();
     final client = CoreRpcClient(transport);
-    final invocation = client.invoke(method: CoreMethod.coreInitialized);
+    final invocation = client.invoke<bool>(method: CoreMethod.getIsInit);
     final request = await _sentRequest(transport);
 
     transport.addJson({
@@ -212,7 +120,7 @@ void main() {
     final client = CoreRpcClient(transport);
 
     await expectLater(
-      client.invoke(method: CoreMethod.coreInitialized),
+      client.invoke<bool>(method: CoreMethod.getIsInit),
       throwsA(
         isA<CoreMethodException>().having(
           (error) => error.code,
@@ -230,10 +138,12 @@ void main() {
     final transport = FakeDesktopCoreTransport.connected();
     final client = CoreRpcClient(transport);
 
-    await expectLater(
-      client.invoke(method: CoreMethod.coreInitialized, timeout: Duration.zero),
-      throwsA(isA<TimeoutException>()),
+    final result = await client.invoke<bool>(
+      method: CoreMethod.getIsInit,
+      timeout: Duration.zero,
     );
+
+    expect(result, isNull);
     expect(client.pendingCount, 0);
     await client.close();
     await transport.close();
@@ -244,13 +154,12 @@ void main() {
     final client = CoreRpcClient(transport);
     final stopwatch = Stopwatch()..start();
 
-    await expectLater(
-      client.invoke(
-        method: CoreMethod.proxyTestDelay,
-        timeout: const Duration(milliseconds: 150),
-      ),
-      throwsA(isA<TimeoutException>()),
+    final result = await client.invoke<bool>(
+      method: CoreMethod.asyncTestDelay,
+      timeout: const Duration(milliseconds: 150),
     );
+
+    expect(result, isNull);
     expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
     expect(transport.sentMessages, isEmpty);
     expect(client.pendingCount, 0);
@@ -262,13 +171,12 @@ void main() {
     final transport = FakeDesktopCoreTransport.connected();
     final client = CoreRpcClient(transport);
 
-    await expectLater(
-      client.invoke(
-        method: CoreMethod.coreInitialized,
-        timeout: const Duration(milliseconds: 150),
-      ),
-      throwsA(isA<TimeoutException>()),
+    final result = await client.invoke<bool>(
+      method: CoreMethod.getIsInit,
+      timeout: const Duration(milliseconds: 150),
     );
+
+    expect(result, isNull);
     expect(client.pendingCount, 0);
     await client.close();
     await transport.close();
@@ -279,12 +187,12 @@ void main() {
     final client = CoreRpcClient(transport);
     const timeout = Duration(milliseconds: 300);
 
-    final slow = client.invoke(
-      method: CoreMethod.proxyTestDelay,
+    final slow = client.invoke<bool>(
+      method: CoreMethod.asyncTestDelay,
       timeout: timeout,
     );
-    final sibling = client.invoke(
-      method: CoreMethod.proxyTestDelay,
+    final sibling = client.invoke<bool>(
+      method: CoreMethod.asyncTestDelay,
       timeout: timeout,
     );
     await pumpEventQueue();
@@ -312,8 +220,8 @@ void main() {
     final client = CoreRpcClient(transport);
     const timeout = Duration(milliseconds: 200);
 
-    final wedged = client.invoke(
-      method: CoreMethod.proxyTestDelay,
+    final wedged = client.invoke<bool>(
+      method: CoreMethod.asyncTestDelay,
       timeout: timeout,
     );
     await pumpEventQueue();
@@ -326,7 +234,7 @@ void main() {
     );
     addTearDown(chatter.cancel);
 
-    await expectLater(wedged, throwsA(isA<TimeoutException>()));
+    expect(await wedged, isNull);
     expect(client.pendingCount, 0);
     expect(request['id'], isNotNull);
 
@@ -345,8 +253,8 @@ void main() {
       final client = CoreRpcClient(transport, extensionGrace: grace);
 
       final stopwatch = Stopwatch()..start();
-      final wedged = client.invoke(
-        method: CoreMethod.coreInitialized,
+      final wedged = client.invoke<bool>(
+        method: CoreMethod.getIsInit,
         timeout: timeout,
       );
       final chatter = Timer.periodic(
@@ -355,7 +263,7 @@ void main() {
       );
       addTearDown(chatter.cancel);
 
-      await expectLater(wedged, throwsA(isA<TimeoutException>()));
+      expect(await wedged, isNull);
       expect(stopwatch.elapsed, lessThan(const Duration(milliseconds: 500)));
       expect(client.pendingCount, 0);
 
@@ -368,7 +276,7 @@ void main() {
     final transport = FakeDesktopCoreTransport.connected();
     final client = CoreRpcClient(transport);
     transport.addFrame(Uint8List.fromList(utf8.encode('{invalid')));
-    final invocation = client.invoke(method: CoreMethod.coreInitialized);
+    final invocation = client.invoke<bool>(method: CoreMethod.getIsInit);
     final request = await _sentRequest(transport);
 
     transport.addJson({'id': request['id'], 'result': true});
@@ -385,7 +293,7 @@ void main() {
     coreEventManager.addListener(listener);
 
     transport.addJson({
-      'method': CoreMethod.message.wireName,
+      'method': CoreMethod.message.name,
       'arguments': {'type': 'loaded', 'data': 'provider-a'},
     });
 
@@ -398,7 +306,7 @@ void main() {
   test('close fails pending requests and is idempotent', () async {
     final transport = FakeDesktopCoreTransport.connected();
     final client = CoreRpcClient(transport);
-    final invocation = client.invoke(method: CoreMethod.coreInitialized);
+    final invocation = client.invoke<bool>(method: CoreMethod.getIsInit);
     await _sentRequest(transport);
 
     final failure = expectLater(
@@ -422,7 +330,7 @@ void main() {
   test('transport failure before connection fails without waiting', () async {
     final transport = FakeDesktopCoreTransport();
     final client = CoreRpcClient(transport);
-    final invocation = client.invoke(method: CoreMethod.coreInitialized);
+    final invocation = client.invoke<bool>(method: CoreMethod.getIsInit);
 
     transport.fail(StateError('bind failed'));
 

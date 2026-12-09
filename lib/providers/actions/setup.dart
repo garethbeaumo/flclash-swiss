@@ -32,17 +32,6 @@ class _RunRequest {
   });
 }
 
-const _closestBeats = Duration(milliseconds: 500);
-
-int _nextRunTime(int? shown, Duration elapsed) {
-  final rounded = (elapsed.inMilliseconds / 1000).round() * 1000;
-  if (shown == null) {
-    return rounded;
-  }
-  final next = shown + 1000;
-  return (next - elapsed.inMilliseconds).abs() > 1000 ? rounded : next;
-}
-
 @Riverpod(keepAlive: true)
 class SetupAction extends _$SetupAction {
   CoreController get _core => ref.read(coreHandlerProvider);
@@ -51,14 +40,12 @@ class SetupAction extends _$SetupAction {
   final _setupScheduler = SerialTaskScheduler();
   final _listenerScheduler = SerialTaskScheduler();
   _RunRequest? _latestRunRequest;
-  Future<void>? _initialRun;
   DateTime? _startTime;
-  DateTime? _runTimeMovedAt;
-  var _resumeOnRestart = false;
-  ({String digest, Set<String> names})? _outboundNames;
   _SetupInputs? _appliedInputs;
   var _lastPushDuration = Duration.zero;
   var _pendingForceApply = false;
+
+  bool get _isRunning => _startTime != null && _startTime!.isBeforeNow;
 
   @override
   void build() {
@@ -76,10 +63,15 @@ class SetupAction extends _$SetupAction {
           !ref.read(safeModeProvider) &&
           ref.read(appSettingProvider).showTrayTitle);
 
-  SetupParams get _setupParams => SetupParams(
-    selectedMap: ref.read(selectedMapProvider),
-    options: ref.read(coreOptionsProvider),
-  );
+  SetupParams get _setupParams {
+    final selectedMap = ref.read(selectedMapProvider);
+    final appSetting = ref.read(appSettingProvider);
+    return SetupParams(
+      selectedMap: selectedMap,
+      testUrl: ref.read(patchClashConfigProvider).testUrl,
+      skipCertVerify: !appSetting.checkCertificate,
+    );
+  }
 
   // The selection reaches the Core through changeProxy, not through an apply.
   SetupParams get _appliedParams =>
@@ -91,9 +83,7 @@ class SetupAction extends _$SetupAction {
     ref.read(delayDataSourceProvider.notifier).value = {};
     final setupResult = applyProfile(force: true);
     ref.read(logsProvider.notifier).value = FixedList(maxLogsLength);
-    ref.read(requestsProvider.notifier).value = ConnectionLog(
-      maxRequestsLength,
-    );
+    ref.read(requestsProvider.notifier).value = FixedList(maxRequestsLength);
     ref.read(dnsQueriesProvider.notifier).value = FixedList(
       maxDnsQueriesLength,
     );
@@ -142,81 +132,35 @@ class SetupAction extends _$SetupAction {
     _runtimeTimer = null;
   }
 
-  // The runtime waits for its tick's traffic, so both redraw in one frame.
   void _refreshRunningState() {
-    unawaited(
-      ref
-          .read(commonActionProvider.notifier)
-          .updateTraffic()
-          .whenComplete(_updateRunTime),
-    );
+    _updateRunTime();
+    unawaited(ref.read(commonActionProvider.notifier).updateTraffic());
   }
 
   void _updateRunTime() {
     final startTime = _startTime;
-    final runTime = ref.read(runTimeProvider.notifier);
-    if (startTime == null) {
-      _runTimeMovedAt = null;
-      runTime.value = null;
-      return;
-    }
-    final now = DateTime.now();
-    final movedAt = _runTimeMovedAt;
-    // Starting sets it just before the first tick's read returns.
-    if (movedAt != null && now.difference(movedAt) < _closestBeats) {
-      return;
-    }
-    _runTimeMovedAt = now;
-    runTime.value = _nextRunTime(runTime.value, now.difference(startTime));
+    ref.read(runTimeProvider.notifier).value = startTime == null
+        ? null
+        : DateTime.now().millisecondsSinceEpoch -
+              startTime.millisecondsSinceEpoch;
   }
 
   @protected
   Future<DateTime?> serviceStartTime() async => service?.getRunTime();
 
   Future<void> initStatus() async {
-    if (_initialRun == null) {
-      await _restoreStatus();
-    }
-    Future<void>? joined;
-    while (!identical(joined, _initialRun)) {
-      joined = _initialRun;
-      await joined;
-    }
-  }
-
-  Future<void> _restoreStatus() async {
-    final startTime = await serviceStartTime();
-    final running = startTime?.isBeforeNow ?? false;
-    final digest = running ? await preferences.getAppliedConfigMd5() : null;
-    if (_initialRun != null) {
+    if (!globalState.needInitStatus) {
       return;
     }
-    _startTime = startTime;
-    if (running) {
-      globalState.lastConfigMd5 = digest;
+    _startTime = await serviceStartTime();
+    if (_isRunning) {
+      globalState.lastConfigMd5 = await preferences.getAppliedConfigMd5();
       await _run(true, initialize: true, resume: true);
     } else if (ref.read(appSettingProvider).autoRun) {
       await setRunning(true, initialize: true);
     } else {
       await globalState.safeRun(() => applyProfile(force: true));
     }
-  }
-
-  bool get wantsRunning => ref.read(isStartProvider) || _resumeOnRestart;
-
-  /// The lost session gets no stop; work begun for the old run stops counting.
-  void onCoreLost() {
-    if (_startTime == null) {
-      return;
-    }
-    _resumeOnRestart = true;
-    _latestRunRequest = null;
-    _setLocalRunning(false);
-    ref.read(runningVpnOptionsProvider.notifier).value = null;
-  }
-
-  void resumeOnRestart() {
-    _resumeOnRestart = true;
   }
 
   Future<bool> setRunning(bool running, {bool initialize = false}) {
@@ -238,14 +182,11 @@ class SetupAction extends _$SetupAction {
       previousStartTime: _startTime,
     );
     _latestRunRequest = request;
-    _resumeOnRestart = false;
     _setLocalRunning(running);
-    final task = running ? _start(request) : _stop(request);
-    if (initialize || _initialRun != null && !ref.read(initProvider)) {
-      // The caller reports the outcome. Bootstrap waits for the transition to settle.
-      _initialRun = task.then<void>((_) {}, onError: (Object _) {});
+    if (request.initialize) {
+      globalState.needInitStatus = false;
     }
-    return task;
+    return running ? _start(request) : _stop(request);
   }
 
   Future<bool> _start(_RunRequest request) async {
@@ -256,13 +197,8 @@ class SetupAction extends _$SetupAction {
           force: !request.resume,
           preloadInvoke: () => _startCoreRunning(request),
         );
-      } catch (error) {
-        if (_isCurrent(request)) {
-          dialogs.showBanner(
-            userFacingErrorMessage(error, currentAppLocalizations),
-            level: BannerLevel.error,
-          );
-        }
+      } catch (_) {
+        applied = false;
       }
       if (!applied && _isCurrent(request)) {
         await globalState.safeRun(() => setRunning(false));
@@ -284,25 +220,18 @@ class SetupAction extends _$SetupAction {
   }
 
   Future<void> _startCoreRunning(_RunRequest request) async {
-    try {
-      await _setCoreRunning(request);
-    } catch (error) {
-      if (_isCurrent(request) || !_isUnanswered(error)) {
-        rethrow;
-      }
+    if (!await _setCoreRunning(request) && _isCurrent(request)) {
+      throw _unanswered(CoreMethod.startListener);
     }
   }
 
   Future<bool> _stop(_RunRequest request) async {
-    (Object, StackTrace)? unanswered;
+    final bool answered;
     try {
-      await _setCoreRunning(request);
-    } catch (error, stackTrace) {
-      if (!_isUnanswered(error)) {
-        _rollbackRunning(request);
-        rethrow;
-      }
-      unanswered = (error, stackTrace);
+      answered = await _setCoreRunning(request);
+    } catch (_) {
+      _rollbackRunning(request);
+      rethrow;
     }
     if (!_isCurrent(request)) {
       return true;
@@ -311,41 +240,40 @@ class SetupAction extends _$SetupAction {
     ref.read(trafficsProvider.notifier).clear();
     ref.read(totalTrafficProvider.notifier).value = const Traffic();
     // A silent Core is gone or hung; running again would proxy traffic to it.
-    if (unanswered case (final error, final stackTrace)) {
-      Error.throwWithStackTrace(error, stackTrace);
+    if (!answered) {
+      throw _unanswered(CoreMethod.stopListener);
     }
     return true;
   }
 
-  Future<void> _setCoreRunning(_RunRequest request) {
+  Future<bool> _setCoreRunning(_RunRequest request) {
     return _listenerScheduler.run(() async {
-      if (!_isCurrent(request) ||
-          request.running && ref.read(suspendProvider) ||
-          ref.read(safeModeProvider)) {
-        return;
+      if (!_isCurrent(request)) {
+        return true;
       }
-      await _setListening(request.running);
+      if (request.running && ref.read(suspendProvider)) {
+        return true;
+      }
+      if (ref.read(safeModeProvider)) {
+        return true;
+      }
+      return _setListening(request.running);
     });
   }
 
-  Future<void> _setListening(bool running) async {
+  Future<bool> _setListening(bool running) async {
     final vpnOptions = await ref.read(vpnOptionsProvider.future);
-    try {
-      await setCoreRunning(running);
-    } catch (error) {
-      if (_isUnanswered(error)) {
-        ref.read(runningVpnOptionsProvider.notifier).value = null;
-      }
-      rethrow;
-    }
-    ref.read(runningVpnOptionsProvider.notifier).value = running
+    final answered = await setCoreRunning(running);
+    ref.read(runningVpnOptionsProvider.notifier).value = running && answered
         ? vpnOptions
         : null;
+    return answered;
   }
 
-  bool _isUnanswered(Object error) =>
-      isUnansweredCoreError(error) ||
-      error is CoreMethodException && error.code == 'service_refused';
+  CoreMethodException _unanswered(CoreMethod method) => CoreMethodException(
+    code: 'no_response',
+    message: 'Core did not answer ${method.name}',
+  );
 
   /// An excluded SSID parks the listener without ending the run.
   void syncSuspend() {
@@ -354,13 +282,7 @@ class SetupAction extends _$SetupAction {
         if (!ref.read(isStartProvider) || ref.read(safeModeProvider)) {
           return;
         }
-        try {
-          await _setListening(!ref.read(suspendProvider));
-        } catch (error) {
-          if (!_isUnanswered(error)) {
-            rethrow;
-          }
-        }
+        await _setListening(!ref.read(suspendProvider));
       });
     });
   }
@@ -388,7 +310,7 @@ class SetupAction extends _$SetupAction {
   }
 
   @protected
-  Future<void> setCoreRunning(bool running) {
+  Future<bool> setCoreRunning(bool running) {
     return running ? _core.startListener() : _core.stopListener();
   }
 
@@ -407,12 +329,13 @@ class SetupAction extends _$SetupAction {
         return;
       }
       final networkSetting = ref.read(networkSettingProvider);
-      await _core.updateConfig(
+      final message = await _core.updateConfig(
         _effectivePatchConfig(patchConfig).toUpdateParams(
           authentication: networkSetting.authentication.credentials,
-          options: ref.read(coreOptionsProvider),
+          skipCertVerify: !ref.read(appSettingProvider).checkCertificate,
         ),
       );
+      if (message.isNotEmpty) throw MessageException(message);
     });
   }
 
@@ -466,7 +389,9 @@ class SetupAction extends _$SetupAction {
 
   void applyIfGlobalRulesUsed() {
     final profile = ref.read(currentProfileProvider);
-    if (profile == null || profile.type == ProfileType.custom) {
+    if (profile == null ||
+        profile.type == ProfileType.custom ||
+        profile.extendType != ExtendType.standard) {
       return;
     }
     applyProfileDebounce(silence: true);
@@ -539,21 +464,10 @@ class SetupAction extends _$SetupAction {
     try {
       return await ref.read(coreActionProvider.notifier).restartCore();
     } catch (_) {
-      _forgetTunAuthorization();
+      ref.read(authorizedTunEnableProvider.notifier).value =
+          TunAuthorizationState.none;
       rethrow;
     }
-  }
-
-  /// A restart asks first, as [_setupConfig] would before handing off to it:
-  /// the apply inside the restart must not hand off to the restart it runs in.
-  /// Returns whether it was granted now.
-  Future<bool> _authorizeTunBeforeRestart() async {
-    return !await requestAdmin(ref.read(patchClashConfigProvider).tun.enable);
-  }
-
-  void _forgetTunAuthorization() {
-    ref.read(authorizedTunEnableProvider.notifier).value =
-        TunAuthorizationState.none;
   }
 
   /// With a base, [BuiltProfile.yaml] is only the overlay the Core applies.
@@ -563,21 +477,7 @@ class SetupAction extends _$SetupAction {
   }) async {
     final profileId = setupState.profileId;
     if (profileId == null) {
-      final yaml = await encodeYamlTask(
-        inboundConfigOf(
-          patchConfig,
-          authentication: ref
-              .read(networkSettingProvider)
-              .authentication
-              .credentials,
-        ),
-      );
-      return (
-        yaml: yaml,
-        md5: yaml.toMd5(),
-        counts: configCountsOf(const {}),
-        base: null,
-      );
+      return (yaml: '', md5: '', counts: configCountsOf(const {}), base: null);
     }
     final defaultUA = globalState.packageInfo.ua;
     final networkSetting = ref.read(
@@ -591,7 +491,10 @@ class SetupAction extends _$SetupAction {
     );
     final appendSystemDns = networkSetting.appendSystemDns;
     final isCustom = setupState.profileType == ProfileType.custom;
-    final scriptContent = isCustom ? null : await setupState.script?.content;
+    final scriptContent =
+        !isCustom && setupState.extendType == ExtendType.script
+        ? await setupState.script?.content
+        : null;
     final hasScript = scriptContent?.isNotEmpty == true;
     final profileBase = !isCustom && !hasScript
         ? await _core.getProfileBase(profileId)
@@ -604,16 +507,13 @@ class SetupAction extends _$SetupAction {
               groups: setupState.proxyGroups,
             ),
           }
-        : profileBase?.base.config ?? await _core.readConfig(profileId);
+        : profileBase?.base.config ?? await _core.getConfig(profileId);
     final proxyGroups = isCustom ? setupState.proxyGroups : <ProxyGroup>[];
     final rules = isCustom ? setupState.rules : <Rule>[];
     if (hasScript) {
       rawConfig = await handleEvaluate(scriptContent!, rawConfig);
     }
     final directory = await appPath.profilesPath;
-    final hasCustomExit =
-        setupState.addedRules.any((rule) => rule.customExit) ||
-        setupState.mitmModules.isNotEmpty;
     final injected = await _resolveInjectedProviders(
       setupState,
       proxyGroups: proxyGroups,
@@ -631,23 +531,17 @@ class SetupAction extends _$SetupAction {
         realPatchConfig: patchConfig,
         overrides: setupState.overrides,
         bypassPrivateRoute: networkSetting.bypassPrivateRoute,
+        keepEmptyDnsOverrides: setupState.profileType != ProfileType.custom,
         appendSystemDns: appendSystemDns,
-        // sing-tun points the system resolver at the TUN by default with
-        // auto-route everywhere but macOS, where native does it through a
-        // dynamic store entry that configd drops when the Core exits.
-        defaultTunDnsMode: system.isMacOS ? 'native' : null,
         addedRules: setupState.addedRules,
         defaultUA: defaultUA,
         authentication: networkSetting.authentication.credentials,
-        exitTargets: setupState.exitTargets,
-        outboundNames: profileBase != null && hasCustomExit
-            ? await _outboundNamesOf(profileId, profileBase.base.digest)
-            : null,
-        defaultExitTarget: profileBase == null
-            ? null
+        matchTarget:
+            profileBase == null ||
+                setupState.matchTarget?.trim().isNotEmpty == true
+            ? setupState.matchTarget
             : lastMatchTarget(profileBase.base.matchRules),
         safeMode: ref.read(safeModeProvider),
-        mitmModules: setupState.mitmModules,
       ),
     );
     if (profileBase == null) {
@@ -664,17 +558,6 @@ class SetupAction extends _$SetupAction {
       ),
       base: SetupBase(path: path, overlay: res.yaml),
     );
-  }
-
-  Future<Set<String>> _outboundNamesOf(int profileId, String digest) async {
-    final cached = _outboundNames;
-    if (cached != null && cached.digest == digest) {
-      return cached.names;
-    }
-    final outbounds = await _core.getProfileOutbounds(profileId);
-    final names = outboundNamesOf(outbounds);
-    _outboundNames = (digest: digest, names: names);
-    return names;
   }
 
   /// Only what the custom profile actually references is injected, so an
@@ -740,7 +623,7 @@ class SetupAction extends _$SetupAction {
         null => res.yaml,
       };
     } catch (e) {
-      dialogs.showBanner(e.toString(), level: BannerLevel.error);
+      dialogs.showNotifier(e.toString(), level: MessageLevel.error);
     }
     return '';
   }
@@ -799,9 +682,9 @@ class SetupAction extends _$SetupAction {
         ref
             .read(patchClashConfigProvider.notifier)
             .update((state) => state.copyWith.tun(enable: false));
-        dialogs.showBanner(
+        dialogs.showNotifier(
           currentAppLocalizations.tunAuthorizationFailed,
-          level: BannerLevel.error,
+          level: MessageLevel.error,
         );
         return true;
     }
@@ -897,29 +780,16 @@ class SetupAction extends _$SetupAction {
           }
           final profileId = profile?.id;
           if (profileId != null) {
-            // A Core that ran elevated may have left these root-owned; it
-            // reclaims them once it runs elevated again, so the config goes on.
-            try {
-              await appPath.ensureProviderDirs(profileId);
-            } on FileSystemException catch (error) {
-              commonPrint.log(
-                'provider directories unavailable: ${compactError(error)}',
-                logLevel: LogLevel.warning,
-              );
-            }
+            await appPath.ensureProviderDirs(profileId);
           }
-          try {
-            await _core.setupConfig(
-              params: setupParams,
-              preloadInvoke: preloadInvoke,
-            );
-          } on CoreMethodException catch (error) {
-            if (error.code != 'config_rejected') {
-              rethrow;
-            }
+          final message = await _core.setupConfig(
+            params: setupParams,
+            preloadInvoke: preloadInvoke,
+          );
+          if (message.isNotEmpty) {
             globalState.lastConfigCounts = configCountsOf(const {});
             await globalState.safeRun(() => onUpdated?.call());
-            throw MessageException(error.message);
+            throw MessageException(message);
           }
         } catch (e, s) {
           setupFailed = true;
@@ -929,7 +799,6 @@ class SetupAction extends _$SetupAction {
           rethrow;
         }
         globalState.lastConfigMd5 = yamlMd5;
-        ref.invalidate(activeRulesProvider);
         globalState.lastConfigCounts =
             realProfile?.counts ?? configCountsOf(const {});
         _appliedInputs = inputs;

@@ -1,16 +1,16 @@
 import 'dart:io';
 
-import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
-
-import 'sources.dart';
 
 final _reorderableList = RegExp(
   r'\b(?:ReorderableListView(?:\.\w+)?|ReorderableList|SliverReorderableList|'
-  r'SliverPrismReorderableList|PrismReorderableListView)\(',
+  r'SuperSliverReorderableList)\(',
 );
 
-const _allowed = {'lib/views/dashboard/edit.dart'};
+const _allowed = {
+  'lib/ui/super_reorderable_list.dart',
+  'lib/views/dashboard/edit.dart',
+};
 
 int _lineOf(String source, int offset) =>
     '\n'.allMatches(source.substring(0, offset)).length + 1;
@@ -37,13 +37,13 @@ void main() {
     () {
       final offenders = <String>[];
 
-      for (final entity in sourceEntities()) {
+      for (final entity in Directory('lib').listSync(recursive: true)) {
         if (entity is! File ||
             !entity.path.endsWith('.dart') ||
-            entity.path.contains('/generated/')) {
+            entity.uri.pathSegments.contains('generated')) {
           continue;
         }
-        final path = p.relative(entity.path);
+        final path = entity.uri.path;
         if (_allowed.contains(path)) {
           continue;
         }

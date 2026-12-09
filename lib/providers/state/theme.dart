@@ -85,7 +85,7 @@ ColorScheme _cachedColorScheme(
         seedColor: seedColor,
         brightness: brightness,
         style: style,
-      ).toPureBlack(pureBlack);
+      ).toPureBlack(pureBlack).inked;
   _colorSchemes[key] = colorScheme;
   if (_colorSchemes.length > _maxCachedColorSchemes) {
     _colorSchemes.remove(_colorSchemes.keys.first);

@@ -14,26 +14,26 @@ final _utf8JsonDecoder = utf8.decoder.fuse(json.decoder);
 
 Object? _decodeUtf8Json(Uint8List data) => _utf8JsonDecoder.convert(data);
 
-Map<String, Object?> _decodeResponseOf((Uint8List, CoreResultModel?) request) {
-  final (data, model) = request;
+Map<String, Object?> _decodeResponseOf((Uint8List, CoreMethod) request) {
+  final (data, method) = request;
   final decoded = _decodeUtf8Json(data);
-  return withResultModel(model, Map<String, Object?>.from(decoded as Map));
+  return withResultModel(method, Map<String, Object?>.from(decoded as Map));
 }
 
 Future<Map<String, Object?>> _decodeResponse(
   Uint8List data,
-  CoreResultModel? model,
+  CoreMethod method,
 ) async {
-  if (data.length < coreIsolateDecodeBytes) {
-    return _decodeResponseOf((data, model));
+  if (data.length < 51200) {
+    return _decodeResponseOf((data, method));
   }
-  return compute(_decodeResponseOf, (data, model));
+  return compute(_decodeResponseOf, (data, method));
 }
 
 abstract mixin class ServiceListener {
   void onServiceEvent(CoreEvent event) {}
 
-  void onServiceStopped([ServiceStartFailure? failure]) {}
+  void onServiceStopped() {}
 }
 
 class Service {
@@ -70,17 +70,12 @@ class Service {
           }
           break;
         case 'stopped':
-          final report = call.arguments as Map<Object?, Object?>;
           // A report stamped before the newest command no longer describes it.
-          if (report['revision'] != _commandRevision || !_startRequested) {
+          if (call.arguments != _commandRevision || !_startRequested) {
             break;
           }
           _startRequested = false;
-          final failure = ServiceStartFailure.fromCode(report['failure']);
-          _dispatch(
-            'stop report',
-            (listener) => listener.onServiceStopped(failure),
-          );
+          _dispatch('stop report', (listener) => listener.onServiceStopped());
           break;
         default:
           throw MissingPluginException();
@@ -88,24 +83,17 @@ class Service {
     });
   }
 
-  Future<CoreMethodResponse> invokeMethod(
-    CoreMethodCall call, {
-    CoreResultModel? model,
-  }) async {
-    model ??= coreResultModelOf(call.method);
+  Future<CoreMethodResponse?> invokeMethod(CoreMethodCall call) async {
     final data = await _coreChannel.invokeMethod<Uint8List>(
       'invokeMethod',
       json.encode(call),
     );
     if (data == null) {
-      throw CoreMethodException(
-        code: 'no_response',
-        message: 'Core did not answer ${call.method.wireName}',
-      );
+      return null;
     }
     return resolveSpilledResponse(
-      CoreMethodResponse.fromJson(await _decodeResponse(data, model)),
-      model: model,
+      CoreMethodResponse.fromJson(await _decodeResponse(data, call.method)),
+      method: call.method,
     );
   }
 

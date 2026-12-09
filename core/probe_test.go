@@ -31,7 +31,7 @@ func withProbeProxies(t *testing.T, names ...string) {
 	t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
 }
 
-func TestRunProbePinsTheNamedProxy(t *testing.T) {
+func TestHandleProbePinsTheNamedProxy(t *testing.T) {
 	var userAgent string
 	server := probeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		userAgent = r.UserAgent()
@@ -40,16 +40,16 @@ func TestRunProbePinsTheNamedProxy(t *testing.T) {
 	})
 	withProbeProxies(t, "node-a")
 
-	result := runProbe(context.Background(), probeRequest{
-		url:       server.URL + "/trace",
-		proxyName: "node-a",
-		headers:   map[string]string{"User-Agent": "probe-test"},
-		timeout:   2000 * time.Millisecond,
-		maxBody:   1024,
+	result := handleProbe(&ProbeParams{
+		Url:       server.URL + "/trace",
+		ProxyName: "node-a",
+		Headers:   map[string]string{"User-Agent": "probe-test"},
+		Timeout:   2000,
+		MaxBody:   1024,
 	})
 
 	if result == nil {
-		t.Fatal("runProbe = nil, want a result")
+		t.Fatal("handleProbe = nil, want a result")
 	}
 	if result.Error != "" {
 		t.Fatalf("error = %q (%s), want none", result.Error, result.Message)
@@ -71,7 +71,7 @@ func TestRunProbePinsTheNamedProxy(t *testing.T) {
 	}
 }
 
-func TestRunProbeFollowsRedirectsAndCapsTheBody(t *testing.T) {
+func TestHandleProbeFollowsRedirectsAndCapsTheBody(t *testing.T) {
 	server := probeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
 			http.Redirect(w, r, "/final", http.StatusFound)
@@ -81,7 +81,7 @@ func TestRunProbeFollowsRedirectsAndCapsTheBody(t *testing.T) {
 	})
 	withProbeProxies(t, "node-a")
 
-	result := runProbe(context.Background(), probeRequest{url: server.URL, proxyName: "node-a", timeout: 2000 * time.Millisecond, maxBody: 8})
+	result := handleProbe(&ProbeParams{Url: server.URL, ProxyName: "node-a", Timeout: 2000, MaxBody: 8})
 
 	if result == nil || result.Error != "" {
 		t.Fatalf("result = %+v, want a success", result)
@@ -125,13 +125,13 @@ func TestReadProbeBodyKeepsTheCapWithoutAMarker(t *testing.T) {
 	}
 }
 
-func TestRunProbeSkipsTheBodyWhenNotAsked(t *testing.T) {
+func TestHandleProbeSkipsTheBodyWhenNotAsked(t *testing.T) {
 	server := probeServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	withProbeProxies(t, "node-a")
 
-	result := runProbe(context.Background(), probeRequest{url: server.URL, proxyName: "node-a", timeout: 2000 * time.Millisecond})
+	result := handleProbe(&ProbeParams{Url: server.URL, ProxyName: "node-a", Timeout: 2000})
 
 	if result == nil || result.Error != "" {
 		t.Fatalf("result = %+v, want a success", result)
@@ -141,15 +141,15 @@ func TestRunProbeSkipsTheBodyWhenNotAsked(t *testing.T) {
 	}
 }
 
-func TestRunProbeReportsATimeout(t *testing.T) {
+func TestHandleProbeReportsATimeout(t *testing.T) {
 	addr := blackHoleServer(t)
 	withProbeProxies(t, "node-a")
 
 	start := time.Now()
-	result := runProbe(context.Background(), probeRequest{url: "http://" + addr.String(), proxyName: "node-a", timeout: 200 * time.Millisecond})
+	result := handleProbe(&ProbeParams{Url: "http://" + addr.String(), ProxyName: "node-a", Timeout: 200})
 
 	if result == nil {
-		t.Fatal("runProbe = nil, want a result")
+		t.Fatal("handleProbe = nil, want a result")
 	}
 	if result.Error != probeErrorTimeout {
 		t.Errorf("error = %q (%s), want timeout", result.Error, result.Message)
@@ -159,13 +159,13 @@ func TestRunProbeReportsATimeout(t *testing.T) {
 	}
 }
 
-func TestRunProbeReportsARefusedConnection(t *testing.T) {
+func TestHandleProbeReportsARefusedConnection(t *testing.T) {
 	server := probeServer(t, func(http.ResponseWriter, *http.Request) {})
 	url := server.URL
 	server.Close()
 	withProbeProxies(t, "node-a")
 
-	result := runProbe(context.Background(), probeRequest{url: url, proxyName: "node-a", timeout: 2000 * time.Millisecond})
+	result := handleProbe(&ProbeParams{Url: url, ProxyName: "node-a", Timeout: 2000})
 
 	if result == nil || result.Error != probeErrorFailed {
 		t.Fatalf("result = %+v, want a failed probe", result)
@@ -175,7 +175,7 @@ func TestRunProbeReportsARefusedConnection(t *testing.T) {
 	}
 }
 
-func TestRunProbeRejectsAnUnknownProxyWithoutWaitingForASlot(t *testing.T) {
+func TestHandleProbeRejectsAnUnknownProxyWithoutWaitingForASlot(t *testing.T) {
 	for i := 0; i < probeConcurrency; i++ {
 		probeSlots <- struct{}{}
 	}
@@ -187,7 +187,7 @@ func TestRunProbeRejectsAnUnknownProxyWithoutWaitingForASlot(t *testing.T) {
 
 	done := make(chan *ProbeResult, 1)
 	go func() {
-		done <- runProbe(context.Background(), probeRequest{url: "http://example.invalid", proxyName: "missing", timeout: 1 * time.Millisecond})
+		done <- handleProbe(&ProbeParams{Url: "http://example.invalid", ProxyName: "missing", Timeout: 1})
 	}()
 
 	select {
@@ -200,7 +200,7 @@ func TestRunProbeRejectsAnUnknownProxyWithoutWaitingForASlot(t *testing.T) {
 	}
 }
 
-func TestRunProbeGivesUpQueueingOnTheDeadline(t *testing.T) {
+func TestHandleProbeGivesUpQueueingOnTheDeadline(t *testing.T) {
 	for i := 0; i < probeConcurrency; i++ {
 		probeSlots <- struct{}{}
 	}
@@ -211,12 +211,12 @@ func TestRunProbeGivesUpQueueingOnTheDeadline(t *testing.T) {
 	})
 	withProbeProxies(t, "node-a")
 
-	if result := runProbe(context.Background(), probeRequest{url: "http://example.invalid", proxyName: "node-a", timeout: 50 * time.Millisecond}); result != nil {
+	if result := handleProbe(&ProbeParams{Url: "http://example.invalid", ProxyName: "node-a", Timeout: 50}); result != nil {
 		t.Errorf("result = %+v, want nil when no slot was granted", result)
 	}
 }
 
-func TestRunProbeRoutesThroughTheTunnel(t *testing.T) {
+func TestHandleProbeRoutesThroughTheTunnel(t *testing.T) {
 	server := probeServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("routed"))
 	})
@@ -224,7 +224,7 @@ func TestRunProbeRoutesThroughTheTunnel(t *testing.T) {
 	tunnel.OnRunning()
 	t.Cleanup(tunnel.OnSuspend)
 
-	result := runProbe(context.Background(), probeRequest{url: server.URL, timeout: 2000 * time.Millisecond, maxBody: 64})
+	result := handleProbe(&ProbeParams{Url: server.URL, Timeout: 2000, MaxBody: 64})
 
 	if result == nil || result.Error != "" {
 		t.Fatalf("result = %+v, want a success", result)
@@ -269,7 +269,7 @@ func (c *earlyDataConn) Write(b []byte) (int, error) {
 	return c.Conn.Write(b)
 }
 
-func TestRunProbeSendsTheRequestWithTheHandshake(t *testing.T) {
+func TestHandleProbeSendsTheRequestWithTheHandshake(t *testing.T) {
 	server := probeServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("routed"))
 	})
@@ -281,7 +281,7 @@ func TestRunProbeSendsTheRequestWithTheHandshake(t *testing.T) {
 	tunnel.OnRunning()
 	t.Cleanup(tunnel.OnSuspend)
 
-	result := runProbe(context.Background(), probeRequest{url: server.URL, timeout: 2000 * time.Millisecond, maxBody: 64})
+	result := handleProbe(&ProbeParams{Url: server.URL, Timeout: 2000, MaxBody: 64})
 
 	if result == nil || result.Error != "" {
 		t.Fatalf("result = %+v, want a success", result)
@@ -294,7 +294,7 @@ func TestRunProbeSendsTheRequestWithTheHandshake(t *testing.T) {
 	}
 }
 
-func TestRunProbeWaitsOutASuspendedTunnel(t *testing.T) {
+func TestHandleProbeWaitsOutASuspendedTunnel(t *testing.T) {
 	server := probeServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("resumed"))
 	})
@@ -303,7 +303,7 @@ func TestRunProbeWaitsOutASuspendedTunnel(t *testing.T) {
 	t.Cleanup(tunnel.OnSuspend)
 	time.AfterFunc(150*time.Millisecond, tunnel.OnRunning)
 
-	result := runProbe(context.Background(), probeRequest{url: server.URL, timeout: 2000 * time.Millisecond, maxBody: 64})
+	result := handleProbe(&ProbeParams{Url: server.URL, Timeout: 2000, MaxBody: 64})
 
 	if result == nil || result.Error != "" {
 		t.Fatalf("result = %+v, want the answer once the tunnel runs again", result)
@@ -313,14 +313,14 @@ func TestRunProbeWaitsOutASuspendedTunnel(t *testing.T) {
 	}
 }
 
-func TestRunProbeTimesOutWhileTheTunnelStaysSuspended(t *testing.T) {
+func TestHandleProbeTimesOutWhileTheTunnelStaysSuspended(t *testing.T) {
 	server := probeServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("unreachable"))
 	})
 	withProbeProxies(t, "DIRECT")
 	tunnel.OnSuspend()
 
-	result := runProbe(context.Background(), probeRequest{url: server.URL, timeout: 200 * time.Millisecond})
+	result := handleProbe(&ProbeParams{Url: server.URL, Timeout: 200})
 
 	if result == nil || result.Error != probeErrorTimeout {
 		t.Fatalf("result = %+v, want a timeout", result)

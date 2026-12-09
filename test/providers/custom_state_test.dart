@@ -43,12 +43,8 @@ class _TestProxyDialers extends ProxyDialers {
 }
 
 class _TestProfileRules extends ProfileRules {
-  final List<Rule> initial;
-
-  _TestProfileRules([this.initial = const []]);
-
   @override
-  Stream<List<Rule>> build(int profileId) => Stream.value(initial);
+  Stream<List<Rule>> build(int profileId) => Stream.value(const []);
 }
 
 class _TestProxyGroups extends ProxyGroups {
@@ -356,51 +352,6 @@ void main() {
     issues = container.read(customProfileIssuesProvider(profileId));
     expect(issues.dns, isEmpty);
     expect(issues.ntp, isEmpty);
-  });
-
-  test('a large profile is checked off the UI isolate and keeps the last '
-      'result until the next is in', () async {
-    final rules = [
-      for (var index = 0; index < 3000; index++)
-        Rule(
-          id: index,
-          ruleAction: RuleAction.DOMAIN,
-          content: 'host$index',
-          ruleTarget: index.isEven ? 'Group' : 'Gone',
-        ),
-    ];
-    final container = ProviderContainer(
-      overrides: [
-        profilesProvider.overrideWith(TestProfiles.new),
-        clashProvidersProvider.overrideWith(() => _TestClashProviders([])),
-        profileRulesProvider.overrideWith2((_) => _TestProfileRules(rules)),
-        customProxiesProvider.overrideWith(_TestCustomProxies.new),
-        proxyDialersProvider.overrideWith2((_) => _TestProxyDialers()),
-        proxyGroupsProvider.overrideWith2(
-          (_) => _TestProxyGroups([proxyGroup]),
-        ),
-      ],
-    );
-    addTearDown(container.dispose);
-    final checked = Completer<CustomProfileIssues>();
-    container.listen(customProfileIssuesProvider(profileId), (_, next) {
-      if (next.rules.isNotEmpty && !checked.isCompleted) {
-        checked.complete(next);
-      }
-    });
-    await _loadSources(container);
-    await container.read(profileRulesProvider(profileId).future);
-
-    expect(
-      container.read(customProfileIssuesProvider(profileId)),
-      const CustomProfileIssues(),
-    );
-    final issues = await checked.future.timeout(const Duration(seconds: 10));
-    expect(issues.rules.keys, [
-      for (var index = 1; index < 3000; index += 2) index,
-    ]);
-    expect(issues.rules[1], [const CustomIssue.missingTarget('Gone')]);
-    expect(issues.proxyGroups.keys, {7});
   });
 
   test('dialers resolve per profile and count only for the app proxies a group '
@@ -945,6 +896,8 @@ void main() {
 
   group('proxy fields follow the option structs of the core', () {
     const root = 'core/Clash.Meta/adapter';
+    String goSource(File file) => file.readAsLinesSync().join('\n');
+
     final structs = {
       for (final file in Directory(
         '$root/outbound',
@@ -953,7 +906,7 @@ void main() {
           for (final match in RegExp(
             r'^type (\w+) struct \{\n([\s\S]*?)\n\}',
             multiLine: true,
-          ).allMatches(file.readAsStringSync()))
+          ).allMatches(goSource(file)))
             match.group(1)!: match.group(2)!,
     };
     final keyPattern = RegExp(r'proxy:"([^",]+)(,omitempty)?"');
@@ -966,7 +919,7 @@ void main() {
       for (final match in RegExp(
         r'^\tcase "([^"]+)":\n\t\t\w+ := &outbound\.(\w+)\{',
         multiLine: true,
-      ).allMatches(File('$root/parser.go').readAsStringSync()))
+      ).allMatches(goSource(File('$root/parser.go'))))
         match.group(1)!: [
           structs[match.group(2)]!,
           for (final embedded in embeddedPattern.allMatches(
@@ -1144,7 +1097,7 @@ void main() {
             if (file.path.endsWith('.go') && !file.path.endsWith('_test.go'))
               file.readAsStringSync().toLowerCase(),
       ].join('\n');
-      // These fields take their values from modules outside the submodule.
+      // These fields take their values from modules outside the bundled core.
       const elsewhere = {
         'ss': {ProxyField.cipher},
         'vmess': {ProxyField.cipher},

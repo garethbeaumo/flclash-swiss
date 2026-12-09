@@ -5,7 +5,7 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/proxies/list.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'tab.dart';
@@ -35,7 +35,7 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
     ref.read(proxiesStyleSettingProvider.notifier).update(update);
   }
 
-  List<PopupMenuItem> _buildMenuItems(
+  List<CommonPopupMenuItem> _buildMenuItems(
     BuildContext context,
     ProxiesStyleProps style,
   ) {
@@ -44,7 +44,7 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
       _optionsMenuItem(
         glyph: AppGlyphs.appsList,
         label: appLocalizations.style,
-        section: const PopupMenuSection(),
+        section: const CommonPopupMenuSection(),
         options: ProxiesType.values,
         value: style.type,
         textOf: (type) => type.label,
@@ -100,11 +100,11 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
           onSelected: (iconStyle) =>
               _updateStyle((state) => state.copyWith(iconStyle: iconStyle)),
         ),
-      PopupMenuItem(
+      CommonPopupMenuItem(
         glyph: AppGlyphs.eyeOff,
         label: appLocalizations.hideTimeoutProxies,
         checked: style.hideTimeoutProxies,
-        section: const PopupMenuSection(),
+        section: const CommonPopupMenuSection(),
         onPressed: () => _updateStyle(
           (state) =>
               state.copyWith(hideTimeoutProxies: !state.hideTimeoutProxies),
@@ -156,7 +156,7 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
     final isLoading = ref.watch(loadingProvider(LoadingTag.proxies));
     final picker = widget.picker;
     final primaryAction = _buildPrimaryAction();
-    return Scaffold(
+    return CommonScaffold(
       isLoading: isLoading,
       resizeToAvoidBottomInset: false,
       primaryAction: primaryAction,
@@ -182,22 +182,22 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
   }
 }
 
-PopupMenuItem _optionsMenuItem<T>({
+CommonPopupMenuItem _optionsMenuItem<T>({
   required Glyph glyph,
   required String label,
   required List<T> options,
   required T value,
   required String Function(T option) textOf,
   required ValueSetter<T> onSelected,
-  PopupMenuSection? section,
+  CommonPopupMenuSection? section,
 }) {
-  return PopupMenuItem(
+  return CommonPopupMenuItem(
     glyph: glyph,
     label: label,
     section: section,
     subItems: [
       for (final option in options)
-        PopupMenuItem(
+        CommonPopupMenuItem(
           label: textOf(option),
           checked: option == value,
           onPressed: () => onSelected(option),

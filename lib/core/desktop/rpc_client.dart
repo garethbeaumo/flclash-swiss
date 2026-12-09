@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -8,7 +7,7 @@ import 'package:fl_clash/core/event.dart';
 import 'package:fl_clash/core/method.dart';
 import 'package:fl_clash/core/spill.dart';
 import 'package:fl_clash/enum/enum.dart';
-import 'package:flutter/foundation.dart' show compute, visibleForTesting;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'transport.dart';
 
@@ -23,31 +22,11 @@ const _connectTimeout = Duration(seconds: 10);
 final _requestEncoder = JsonUtf8Encoder();
 final _frameDecoder = utf8.decoder.fuse(json.decoder);
 
-Map<String, Object?> _decodeFrame(Uint8List frame) {
-  final decoded = _frameDecoder.convert(frame);
-  if (decoded is! Map) {
-    throw const FormatException('Core transport data is not an object');
-  }
-  return Map<String, Object?>.from(decoded);
-}
-
-Map<String, Object?> _decodeFrameWithModels(
-  (Uint8List, Map<String, CoreResultModel>) request,
-) {
-  final (frame, models) = request;
-  final data = _decodeFrame(frame);
-  if (data.containsKey('method')) {
-    return data;
-  }
-  return withResultModel(models[data['id']], data);
-}
-
 abstract interface class CoreRpcChannel {
-  Future<Object?> invoke({
+  Future<T?> invoke<T>({
     required CoreMethod method,
     Object? arguments,
     Duration? timeout,
-    CoreResultModel? model,
   });
 
   Future<void> close();
@@ -56,16 +35,10 @@ abstract interface class CoreRpcChannel {
 final class CoreRpcClient implements CoreRpcChannel {
   final DesktopCoreTransport transport;
   final Duration extensionGrace;
-  final Map<String, ({Completer<Object?> completer, CoreResultModel? model})>
+  final Map<String, ({Completer<Object?> completer, CoreMethod method})>
   _pending = {};
   late final StreamSubscription<Uint8List> _frameSubscription;
   late final StreamSubscription<DesktopTransportEvent> _eventSubscription;
-
-  /// Frames and transport events in arrival order. A frame decoded in an
-  /// isolate holds back what came after it, so a disconnect cannot fail a
-  /// response that arrived before it.
-  final Queue<Object> _inbox = Queue();
-  var _drainingInbox = false;
 
   int _methodCallId = 0;
   Future<void>? _closeOperation;
@@ -82,20 +55,19 @@ final class CoreRpcClient implements CoreRpcChannel {
     @visibleForTesting this.extensionGrace = _maxExtensionGrace,
   }) {
     _frameSubscription = transport.frames.listen(
-      _receive,
+      _handleFrame,
       onError: _handleFrameError,
     );
-    _eventSubscription = transport.events.listen(_receiveEvent);
+    _eventSubscription = transport.events.listen(_handleTransportEvent);
   }
 
   int get pendingCount => _pending.length;
 
   @override
-  Future<Object?> invoke({
+  Future<T?> invoke<T>({
     required CoreMethod method,
     Object? arguments,
     Duration? timeout,
-    CoreResultModel? model,
   }) async {
     if (_closeOperation != null) {
       throw const CoreMethodException(
@@ -105,10 +77,7 @@ final class CoreRpcClient implements CoreRpcChannel {
     }
     final id = '${++_methodCallId}';
     final completer = Completer<Object?>();
-    _pending[id] = (
-      completer: completer,
-      model: model ?? coreResultModelOf(method),
-    );
+    _pending[id] = (completer: completer, method: method);
     final requestTimeout = timeout ?? const Duration(minutes: 3);
     final stopwatch = Stopwatch()..start();
     try {
@@ -117,10 +86,10 @@ final class CoreRpcClient implements CoreRpcChannel {
         completer.future,
       ]);
       if (completer.isCompleted) {
-        return await completer.future;
+        return await completer.future as T?;
       }
       if (stopwatch.elapsed >= requestTimeout) {
-        throw TimeoutException('Core method ${method.wireName} timed out');
+        throw TimeoutException('Core method ${method.name} timed out');
       }
       transport.send(
         _requestEncoder.convert(
@@ -128,19 +97,20 @@ final class CoreRpcClient implements CoreRpcChannel {
         ),
       );
       return await _awaitResponse(
-        method: method,
-        completer: completer,
-        idleTimeout: requestTimeout,
-        elapsed: stopwatch,
-      );
+            method: method,
+            completer: completer,
+            idleTimeout: requestTimeout,
+            elapsed: stopwatch,
+          )
+          as T?;
     } on TimeoutException {
       commonPrint.log(
-        'Core method ${method.wireName} timed out after '
+        'Core method ${method.name} timed out after '
         '${stopwatch.elapsedMilliseconds}ms',
         logLevel: LogLevel.warning,
       );
       _removePending(id, completer);
-      rethrow;
+      return null;
     } on CoreMethodException {
       _pending.remove(id);
       rethrow;
@@ -148,7 +118,7 @@ final class CoreRpcClient implements CoreRpcChannel {
       _removePending(id, completer);
       throw CoreMethodException(
         code: 'transport_error',
-        message: 'Unable to send ${method.wireName} to Core',
+        message: 'Unable to send ${method.name} to Core',
         details: error.toString(),
       );
     } finally {
@@ -181,7 +151,7 @@ final class CoreRpcClient implements CoreRpcChannel {
         hardDeadline - elapsed.elapsed,
       );
       if (remaining <= Duration.zero) {
-        throw TimeoutException('Core method ${method.wireName} timed out');
+        throw TimeoutException('Core method ${method.name} timed out');
       }
       try {
         return await completer.future.timeout(remaining);
@@ -200,92 +170,30 @@ final class CoreRpcClient implements CoreRpcChannel {
     }
   }
 
-  void _receiveEvent(DesktopTransportEvent event) {
-    final error = switch (event) {
-      TransportDisconnected() => const CoreMethodException(
-        code: 'transport_disconnected',
-        message: 'Core transport disconnected',
-      ),
-      TransportFailed(:final error) => CoreMethodException(
-        code: 'transport_error',
-        message: 'Core transport failed',
-        details: error.toString(),
-      ),
-      TransportReady() || TransportConnected() => null,
-    };
-    if (error != null) {
-      _receive((error: error, pending: _pending.keys.toList()));
-    }
-  }
-
-  void _receive(Object item) {
-    _inbox.add(item);
-    if (!_drainingInbox) {
-      unawaited(_drainInbox());
-    }
-  }
-
-  Future<void> _drainInbox() async {
-    _drainingInbox = true;
-    try {
-      while (_inbox.isNotEmpty) {
-        switch (_inbox.removeFirst()) {
-          case final Uint8List frame when frame.length < coreIsolateDecodeBytes:
-            _handleFrame(frame);
-          case final Uint8List frame:
-            await _handleLargeFrame(frame);
-          case (
-            error: final CoreMethodException error,
-            pending: final List<String> pending,
-          ):
-            _failPending(error, pending);
-        }
-      }
-    } finally {
-      _drainingInbox = false;
-    }
-  }
-
   void _handleFrame(Uint8List frame) {
     try {
-      _handleData(_decodeFrameWithModels((frame, _pendingModels())));
+      final decoded = _frameDecoder.convert(frame);
+      if (decoded is! Map) {
+        throw const FormatException('Core transport data is not an object');
+      }
+      final data = Map<String, Object?>.from(decoded);
+      if (data.containsKey('method')) {
+        _handleMethodCall(CoreMethodCall.fromJson(data));
+      } else {
+        _handleResponse(CoreMethodResponse.fromJson(data));
+      }
     } catch (error) {
-      _logParseFailure(error);
+      commonPrint.log(
+        'Failed to parse transport data: $error',
+        logLevel: LogLevel.error,
+      );
     }
-  }
-
-  Future<void> _handleLargeFrame(Uint8List frame) async {
-    final models = _pendingModels();
-    try {
-      _handleData(await compute(_decodeFrameWithModels, (frame, models)));
-    } catch (error) {
-      _logParseFailure(error);
-    }
-  }
-
-  Map<String, CoreResultModel> _pendingModels() => {
-    for (final MapEntry(:key, :value) in _pending.entries) key: ?value.model,
-  };
-
-  void _handleData(Map<String, Object?> data) {
-    if (data.containsKey('method')) {
-      _handleMethodCall(CoreMethodCall.fromJson(data));
-    } else {
-      _handleResponse(CoreMethodResponse.fromJson(data));
-    }
-  }
-
-  void _logParseFailure(Object error) {
-    commonPrint.log(
-      'Failed to parse transport data: $error',
-      logLevel: LogLevel.error,
-    );
   }
 
   void _handleMethodCall(CoreMethodCall call) {
     if (call.method != CoreMethod.message) {
       commonPrint.log(
-        'Unknown core callback method: ${call.method.wireName}',
+        'Unknown core callback method: ${call.method.name}',
         logLevel: LogLevel.warning,
       );
       return;
@@ -312,7 +220,7 @@ final class CoreRpcClient implements CoreRpcChannel {
       unawaited(
         resolveSpilledResponse(
           response,
-          model: pending.model,
+          method: pending.method,
         ).then((resolved) => _complete(completer, resolved)),
       );
       return;
@@ -345,11 +253,33 @@ final class CoreRpcClient implements CoreRpcChannel {
     );
   }
 
-  void _failPending(CoreMethodException error, [Iterable<String>? ids]) {
+  void _handleTransportEvent(DesktopTransportEvent event) {
+    switch (event) {
+      case TransportDisconnected():
+        _failPending(
+          const CoreMethodException(
+            code: 'transport_disconnected',
+            message: 'Core transport disconnected',
+          ),
+        );
+      case TransportFailed(:final error):
+        _failPending(
+          CoreMethodException(
+            code: 'transport_error',
+            message: 'Core transport failed',
+            details: error.toString(),
+          ),
+        );
+      case TransportReady() || TransportConnected():
+        break;
+    }
+  }
+
+  void _failPending(CoreMethodException error) {
     final completers = [
-      for (final id in ids ?? _pending.keys.toList())
-        ?_pending.remove(id)?.completer,
+      for (final pending in _pending.values) pending.completer,
     ];
+    _pending.clear();
     for (final completer in completers) {
       if (!completer.isCompleted) {
         completer.completeError(error);

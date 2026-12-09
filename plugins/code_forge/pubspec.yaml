@@ -11,6 +11,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  material_ui: ^1.4.0
   re_highlight: ^0.0.3
   rust_api:
     path: ../rust_api

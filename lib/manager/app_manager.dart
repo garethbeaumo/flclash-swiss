@@ -4,13 +4,15 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/system_dns.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
-import 'package:fl_clash/providers/mitm.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/ui.dart';
+import 'package:fl_clash/core/core.dart' show coreLib;
+import 'package:fl_clash/manager/window_manager.dart';
+import 'package:fl_clash/views/dashboard/widgets/core_status_button.dart';
 import 'package:fl_clash/widgets/icon.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class AppStateManager extends ConsumerStatefulWidget {
@@ -62,8 +64,11 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
         ref.read(setupActionProvider.notifier).syncSuspend();
       }
     });
-    if (system.isMacOS && !safeModeBuild) {
-      unawaited(restoreLegacySystemDns());
+    final systemDns = systemDnsCoordinator;
+    if (systemDns != null) {
+      ref.listenManual(shouldPatchSystemDnsProvider, (prev, next) {
+        unawaited(systemDns.sync(next));
+      }, fireImmediately: true);
     }
   }
 
@@ -74,7 +79,7 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
   }
 
   void _updateVisible(AppLifecycleState? state) {
-    ref.read(appVisibleProvider.notifier).shown = switch (state) {
+    ref.read(appVisibleProvider.notifier).value = switch (state) {
       null || AppLifecycleState.resumed || AppLifecycleState.inactive => true,
       AppLifecycleState.hidden ||
       AppLifecycleState.paused ||
@@ -87,10 +92,6 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
     _updateVisible(state);
     if (state == AppLifecycleState.resumed) {
       unawaited(ref.read(locationPermissionsProvider.notifier).refresh());
-      // A certificate removed meanwhile stops decryption before the next start.
-      if (rsFeature && ref.read(patchClashConfigProvider).mitm.enable) {
-        unawaited(ref.read(mitmTrustStateProvider.notifier).refresh());
-      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) {
           return;
@@ -140,48 +141,39 @@ class AppEnvManager extends ConsumerWidget {
   }
 }
 
-class _Sidebar extends ConsumerWidget {
-  const _Sidebar({
+const _captionHeight = 44.0;
+
+class _TopBar extends ConsumerWidget {
+  const _TopBar({
     required this.items,
     required this.currentIndex,
-    required this.viewMode,
     required this.onSelected,
   });
 
   final List<NavigationItem> items;
   final int currentIndex;
-  final ViewMode viewMode;
   final void Function(int index) onSelected;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final canExpand = canExpandSidebar(viewMode);
-    final sidebarExpanded = ref.watch(
-      appSettingProvider.select((state) => state.sidebarExpanded),
-    );
     final version = ref.watch(versionProvider);
-    return NavigationSidebar(
-      destinations: [
-        for (final item in items)
-          SidebarDestination(glyph: item.glyph, label: item.label.label),
-      ],
+    final framed = system.isDesktop;
+    return NavigationTopBar(
+      title: appName,
+      labels: [for (final item in items) item.label.label],
+      glyphs: [for (final item in items) item.glyph],
       selectedIndex: currentIndex,
-      expanded: canExpand && sidebarExpanded,
       onSelected: onSelected,
-      onToggle: canExpand
-          ? () {
-              ref
-                  .read(appSettingProvider.notifier)
-                  .update(
-                    (state) =>
-                        state.copyWith(sidebarExpanded: !state.sidebarExpanded),
-                  );
-            }
-          : null,
-      windowControls: windowControlsOverSidebar(
+      leadingInset: windowControlsOverSidebar(
         isMacOS: system.isMacOS,
         version: version,
-      ),
+      ).width,
+      status: coreLib == null ? const CoreStatusButton() : const RunStatus(),
+      trailing: framed && !system.isMacOS
+          ? const WindowCaptionButtons(height: _captionHeight)
+          : null,
+      onDragStart: framed ? startWindowDrag : null,
+      onDoubleTap: framed ? toggleWindowMaximized : null,
     );
   }
 }
@@ -203,8 +195,7 @@ class AppSidebarContainer extends ConsumerWidget {
     final focusNode = FocusManager.instance.primaryFocus;
     final focusContext = focusNode?.context;
     final preserveNavigationFocus =
-        focusContext?.findAncestorWidgetOfExactType<NavigationSidebar>() !=
-        null;
+        focusContext?.findAncestorWidgetOfExactType<NavigationTopBar>() != null;
     ref.read(currentPageLabelProvider.notifier).toPage(pageLabel);
     if (!preserveNavigationFocus || focusNode == null) {
       return;
@@ -224,47 +215,34 @@ class AppSidebarContainer extends ConsumerWidget {
     final currentIndex = navigationState.currentIndex;
     final backdropOpacity = ref.watch(windowBlurProvider);
     final page = SurfaceLevel.page.colorOf(context.colorScheme);
-    final chrome = context.colorScheme.chromeSurface;
     void onSelected(int index) {
       _handleToPage(ref, navigationItems[index].label);
     }
 
-    final hasSidebar = viewMode != ViewMode.mobile;
-    final isLtr = Directionality.of(context) == TextDirection.ltr;
+    final hasTopBar = viewMode != ViewMode.mobile;
     return Container(
       color: backdropOpacity != null ? Colors.transparent : page,
-      child: Row(
+      child: Column(
         children: [
-          AnimatedVisibility.sidebar(
-            visible: hasSidebar,
-            child: Surface(
+          if (hasTopBar)
+            Material(
               color: backdropOpacity != null
-                  ? chrome.withValues(alpha: backdropOpacity)
-                  : chrome,
-              shape: BorderDirectional(end: Divider.createBorderSide(context)),
-              child: MediaQuery.removePadding(
-                context: context,
-                removeLeft: !isLtr,
-                removeRight: isLtr,
-                child: _Sidebar(
-                  items: navigationItems,
-                  currentIndex: currentIndex,
-                  viewMode: viewMode,
-                  onSelected: onSelected,
-                ),
+                  ? page.withValues(alpha: backdropOpacity)
+                  : page,
+              child: _TopBar(
+                items: navigationItems,
+                currentIndex: currentIndex,
+                onSelected: onSelected,
               ),
             ),
-          ),
           Expanded(
-            flex: 1,
             child: ClipRect(
               child: LayoutBuilder(
                 builder: (_, constraints) {
                   _updateSideBarWidth(ref, constraints.maxWidth);
                   return MediaQuery.removePadding(
                     context: context,
-                    removeLeft: hasSidebar && isLtr,
-                    removeRight: hasSidebar && !isLtr,
+                    removeTop: hasTopBar,
                     child: child,
                   );
                 },

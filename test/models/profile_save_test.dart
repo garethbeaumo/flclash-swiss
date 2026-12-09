@@ -50,10 +50,7 @@ void main() {
       final profile = Profile.normal(label: 'p');
       final bytes = Uint8List.fromList(utf8.encode('proxies: []'));
 
-      final saved = await profile.saveFile(
-        bytes,
-        validate: (_, _) async => null,
-      );
+      final saved = await profile.saveFile(bytes, validate: (_, _) async => '');
 
       expect(saved.lastUpdateDate, isNotNull);
       final savedFile = await profile.file;
@@ -71,7 +68,7 @@ void main() {
         bytes,
         validate: (_, key) async {
           ageSecretKey = key;
-          return null;
+          return '';
         },
       );
 

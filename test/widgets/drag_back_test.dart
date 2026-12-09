@@ -1,10 +1,13 @@
+import 'package:fl_clash/ui/inherited.dart';
+import 'package:fl_clash/ui/navigator.dart';
+import 'package:fl_clash/ui/open_container.dart';
+import 'package:fl_clash/ui/paged_sheet.dart';
+import 'package:fl_clash/ui/sheet.dart';
+import 'package:fl_clash/ui/side_sheet.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prism_ui/prism_ui.dart';
-import '../helpers/host_scaffold.dart';
-import '../helpers/test_app.dart';
+import 'package:material_ui/material_ui.dart';
 
 Future<void> _dragRight(WidgetTester tester, Finder finder, double dx) {
   return tester.timedDrag(finder, Offset(dx, 0), const Duration(seconds: 1));
@@ -15,8 +18,8 @@ Future<void> _pumpOpener(
   void Function(BuildContext context) open,
 ) async {
   await tester.pumpWidget(
-    HostApp(
-      home: HostScaffold(
+    MaterialApp(
+      home: Scaffold(
         body: Builder(
           builder: (context) => TextButton(
             onPressed: () => open(context),
@@ -48,7 +51,7 @@ void main() {
     var sliderValue = 0.5;
 
     Widget page() {
-      return HostScaffold(
+      return Scaffold(
         body: Column(
           children: [
             const SizedBox(height: 200, child: Center(child: Text('blank'))),
@@ -79,7 +82,7 @@ void main() {
         tester,
         (context) => Navigator.of(
           context,
-        ).push(CardPageRoute<void>(builder: (_) => page())),
+        ).push(CommonRoute<void>(builder: (_) => page())),
       );
     }
 
@@ -115,8 +118,8 @@ void main() {
       await _pumpOpener(
         tester,
         (context) => Navigator.of(context).push(
-          FadePageRoute<void>(
-            builder: (_) => HostScaffold(
+          CommonDesktopRoute<void>(
+            builder: (_) => Scaffold(
               body: Column(
                 children: [
                   const SizedBox(
@@ -163,8 +166,8 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      HostApp(
-        home: HostScaffold(
+      MaterialApp(
+        home: Scaffold(
           body: Center(
             child: SizedBox(
               width: 160,
@@ -173,7 +176,7 @@ void main() {
                 closedBuilder: (_, open) =>
                     TextButton(onPressed: open, child: const Text('tile')),
                 openBuilder: (_, _) =>
-                    const HostScaffold(body: Center(child: Text('opened'))),
+                    const Scaffold(body: Center(child: Text('opened'))),
               ),
             ),
           ),
@@ -224,7 +227,7 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      HostApp(
+      MaterialApp(
         home: SheetProvider(
           type: SheetType.bottomSheet,
           child: Align(
@@ -282,7 +285,7 @@ void main() {
           ),
         );
     await tester.pumpWidget(
-      HostApp(
+      MaterialApp(
         home: SheetProvider(
           type: SheetType.bottomSheet,
           child: Align(
@@ -346,15 +349,15 @@ void main() {
 
     testWidgets('on a pushed page', (tester) async {
       await _pumpOpener(tester, (context) {
-        Navigator.of(context).push(CardPageRoute<void>(builder: (_) => page));
+        Navigator.of(context).push(CommonRoute<void>(builder: (_) => page));
       });
       await dragAndCancel(tester);
     });
 
     testWidgets('on an open container', (tester) async {
       await tester.pumpWidget(
-        HostApp(
-          home: HostScaffold(
+        MaterialApp(
+          home: Scaffold(
             body: Center(
               child: SizedBox(
                 width: 160,
@@ -376,7 +379,7 @@ void main() {
 
     testWidgets('on a paged sheet', (tester) async {
       await tester.pumpWidget(
-        HostApp(
+        MaterialApp(
           home: SheetProvider(
             type: SheetType.bottomSheet,
             child: Align(
@@ -418,8 +421,8 @@ void main() {
       await _pumpOpener(
         tester,
         (context) => Navigator.of(context).push(
-          CardPageRoute<void>(
-            builder: (_) => HostScaffold(
+          CommonRoute<void>(
+            builder: (_) => Scaffold(
               body: Column(
                 children: [
                   const SizedBox(height: 200, child: Text('page')),
@@ -487,16 +490,14 @@ void main() {
       final gesture = await tester.startGesture(
         tester.getCenter(find.text('top')),
       );
-      await gesture.moveBy(const Offset(40, 0));
+      await gesture.moveBy(const Offset(20, 0));
       await gesture.moveBy(const Offset(300, 0));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
       final faint = await labelContrast(tester);
       final trailing = tester.getTopLeft(find.text('below')).dx;
 
       await gesture.moveBy(const Offset(200, 0));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
       expect(faint, greaterThan(0));
       expect(await labelContrast(tester), greaterThan(faint));
 
@@ -519,19 +520,19 @@ void main() {
       );
     }
 
-    testWidgets('brightens and trails the finger as it is uncovered', (
+    testWidgets('fades in and trails the finger as it is uncovered', (
       tester,
     ) async {
       await _pumpOpener(
         tester,
         (context) => Navigator.of(context).push(
-          CardPageRoute<void>(
-            builder: (context) => HostScaffold(
+          CommonRoute<void>(
+            builder: (context) => Scaffold(
               body: opener(
                 context,
-                () => CardPageRoute<void>(
+                () => CommonRoute<void>(
                   builder: (_) =>
-                      const HostScaffold(body: Center(child: Text('top'))),
+                      const Scaffold(body: Center(child: Text('top'))),
                 ),
               ),
             ),
@@ -544,11 +545,11 @@ void main() {
       await dragBack(tester);
     });
 
-    testWidgets('of a paged sheet brightens and trails the finger', (
+    testWidgets('of a paged sheet fades in and trails the finger', (
       tester,
     ) async {
       await tester.pumpWidget(
-        HostApp(
+        MaterialApp(
           home: SheetProvider(
             type: SheetType.bottomSheet,
             child: Align(
@@ -584,150 +585,5 @@ void main() {
 
       await dragBack(tester);
     });
-  });
-
-  testWidgets('a pushed page trails the finger and catches up with it', (
-    tester,
-  ) async {
-    await _pumpOpener(
-      tester,
-      (context) => Navigator.of(context).push(
-        CardPageRoute<void>(
-          builder: (_) => const HostScaffold(
-            body: Align(alignment: Alignment.topLeft, child: Text('top')),
-          ),
-        ),
-      ),
-    );
-
-    final gesture = await tester.startGesture(const Offset(400, 300));
-    await gesture.moveBy(const Offset(31, 0));
-    await gesture.moveBy(const Offset(200, 0));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 16));
-    expect(tester.getTopLeft(find.text('top')).dx, inExclusiveRange(0, 199));
-
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(
-      tester.getTopLeft(find.text('top')).dx,
-      moreOrLessEquals(200, epsilon: 0.5),
-    );
-
-    await gesture.up();
-    await tester.pumpAndSettle();
-    expect(find.text('top'), findsOneWidget);
-    expect(tester.getTopLeft(find.text('top')).dx, 0);
-  });
-
-  testWidgets('a drag toward the leading end stretches the page past rest', (
-    tester,
-  ) async {
-    await _pumpOpener(
-      tester,
-      (context) => Navigator.of(context).push(
-        CardPageRoute<void>(
-          builder: (_) => const HostScaffold(
-            body: Align(alignment: Alignment.topLeft, child: Text('top')),
-          ),
-        ),
-      ),
-    );
-    final width = tester.getSize(find.byType(HostScaffold).last).width;
-
-    final gesture = await tester.startGesture(const Offset(400, 300));
-    await gesture.moveBy(const Offset(31, 0));
-    await gesture.moveBy(const Offset(-200, 0));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    final reach = width / 2;
-    final stretched = -(1 - 1 / (0.55 * 200 / reach + 1)) * reach;
-    expect(
-      tester.getTopLeft(find.text('top')).dx,
-      moreOrLessEquals(stretched, epsilon: 0.5),
-    );
-
-    await gesture.up();
-    await tester.pumpAndSettle();
-    expect(tester.getTopLeft(find.text('top')).dx, 0);
-    expect(find.text('open'), findsNothing);
-  });
-
-  testWidgets('a flick that pops hands the page below back once the page '
-      'is off the screen', (tester) async {
-    await _pumpOpener(
-      tester,
-      (context) => Navigator.of(context).push(
-        CardPageRoute<void>(
-          builder: (_) => const HostScaffold(
-            body: Align(alignment: Alignment.topLeft, child: Text('top')),
-          ),
-        ),
-      ),
-    );
-
-    final gesture = await tester.startGesture(const Offset(400, 300));
-    await gesture.moveBy(const Offset(31, 0));
-    await tester.pump(const Duration(milliseconds: 16));
-    for (var i = 1; i <= 10; i++) {
-      await gesture.moveBy(
-        const Offset(32, 0),
-        timeStamp: Duration(milliseconds: 16 * i),
-      );
-      await tester.pump(const Duration(milliseconds: 16));
-    }
-    await gesture.up(timeStamp: const Duration(milliseconds: 176));
-    // The release spring overshoots past the edge, which takes about 30
-    // frames more to die out.
-    for (var frame = 0; frame < 20; frame++) {
-      await tester.pump(const Duration(milliseconds: 16));
-    }
-
-    expect(find.text('top', skipOffstage: false), findsNothing);
-    expect(find.text('open').hitTestable(), findsOneWidget);
-  });
-
-  testWidgets('a flick from past rest pops without a jump', (tester) async {
-    await _pumpOpener(
-      tester,
-      (context) => Navigator.of(context).push(
-        CardPageRoute<void>(
-          builder: (_) => const HostScaffold(
-            body: Align(alignment: Alignment.topLeft, child: Text('top')),
-          ),
-        ),
-      ),
-    );
-
-    final gesture = await tester.startGesture(const Offset(400, 300));
-    await gesture.moveBy(const Offset(31, 0));
-    await gesture.moveBy(const Offset(-200, 0));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    for (var i = 1; i <= 5; i++) {
-      await gesture.moveBy(
-        const Offset(20, 0),
-        timeStamp: Duration(milliseconds: 8 * i),
-      );
-    }
-    await tester.pump();
-    final released = tester.getTopLeft(find.text('top')).dx;
-    expect(released, lessThan(0));
-
-    await gesture.up(timeStamp: const Duration(milliseconds: 48));
-    var last = released;
-    for (var frame = 0; frame < 3; frame++) {
-      await tester.pump(const Duration(milliseconds: 16));
-      final page = find.text('top', skipOffstage: false);
-      if (page.evaluate().isEmpty) {
-        break;
-      }
-      final dx = tester.getTopLeft(page).dx;
-      expect(dx, greaterThan(last));
-      last = dx;
-    }
-
-    await tester.pumpAndSettle();
-    expect(find.text('top'), findsNothing);
-    expect(find.text('open'), findsOneWidget);
   });
 }

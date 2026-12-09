@@ -2,7 +2,6 @@ import 'package:fl_clash/common/app_localizations.dart';
 import 'package:fl_clash/common/app_ports.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
-import 'package:fl_clash/manager/app_manager.dart';
 import 'package:fl_clash/manager/theme_manager.dart';
 import 'package:fl_clash/manager/window_manager.dart';
 import 'package:fl_clash/models/models.dart';
@@ -11,22 +10,16 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/config/general.dart';
-import 'package:fl_clash/views/dashboard/dashboard.dart';
-import 'package:fl_clash/views/navigation.dart';
 import 'package:fl_clash/views/tools.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:fl_clash/views/navigation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/fake_desktop_window.dart';
 import '../helpers/glyph_finders.dart';
 import '../helpers/test_app.dart';
-import '../helpers/host_scaffold.dart';
-import '../helpers/test_profiles.dart';
 
 Finder _glyph(Glyph glyph) => find.byGlyph(glyph);
 
@@ -77,41 +70,17 @@ void main() {
 
     expect(globalState.navigatorKey.currentContext, isNotNull);
     expect(container.read(viewSizeProvider), const Size(1200, 800));
-    expect(find.byType(FloatingNavigationBar), findsNothing);
+    expect(find.byType(NavigationBottomBar), findsNothing);
 
     await tester.pump();
 
-    expect(find.byType(NavigationSidebar), findsOneWidget);
-    expect(find.byType(FloatingNavigationBar), findsNothing);
+    expect(find.byType(NavigationTopBar), findsOneWidget);
+    expect(find.byType(NavigationBottomBar), findsNothing);
 
     await tester.pump(const Duration(milliseconds: 150));
 
-    expect(find.byType(FloatingNavigationBar), findsNothing);
+    expect(find.byType(NavigationBottomBar), findsNothing);
     expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('the frame before the view size is known paints the page', (
-    tester,
-  ) async {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    globalState.container = container;
-
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const _ThemeManagedTestApp(),
-      ),
-    );
-
-    final home = find.byType(HomePage);
-    final fill = tester.widget<ColoredBox>(
-      find.descendant(of: home, matching: find.byType(ColoredBox)).first,
-    );
-    expect(
-      fill.color,
-      SurfaceLevel.page.colorOf(tester.element(home).colorScheme),
-    );
   });
 
   testWidgets(
@@ -130,7 +99,9 @@ void main() {
                 NavigationItem(
                   glyph: AppGlyphs.dashboard,
                   label: PageLabel.dashboard,
-                  builder: (_) => const _StatefulContent(),
+                  builder: (_) => const _StatefulContent(
+                    key: GlobalObjectKey(PageLabel.dashboard),
+                  ),
                 ),
                 NavigationItem(
                   glyph: AppGlyphs.tools,
@@ -154,41 +125,24 @@ void main() {
       );
       await tester.pump();
 
-      final sidebarBackground = find.descendant(
-        of: find.byType(AppSidebarContainer),
-        matching: find.byWidgetPredicate(
-          (widget) => widget is Container && widget.child is Row,
-        ),
-      );
-      final sidebarContainer = tester.widget<Container>(
-        sidebarBackground.first,
-      );
-      final colorScheme = Theme.of(
-        tester.element(find.byType(AppSidebarContainer)),
-      ).colorScheme;
-      expect(sidebarContainer.color, SurfaceLevel.page.colorOf(colorScheme));
-      final sidebarSurface = tester.widget<Surface>(
+      final material = tester.widget<Material>(
         find
             .ancestor(
-              of: find.byType(NavigationSidebar),
-              matching: find.byType(Surface),
+              of: find.byType(NavigationTopBar),
+              matching: find.byType(Material),
             )
             .first,
       );
-      expect(sidebarSurface.color, colorScheme.chromeSurface);
-      expect(sidebarSurface.color, isNot(sidebarContainer.color));
-      expect(
-        (sidebarSurface.shape! as BorderDirectional).end,
-        Divider.createBorderSide(
-          tester.element(find.byType(NavigationSidebar)),
-        ),
-      );
+      final colorScheme = Theme.of(
+        tester.element(find.byType(NavigationTopBar)),
+      ).colorScheme;
+      expect(material.color, SurfaceLevel.page.colorOf(colorScheme));
 
       await tester.tap(find.text('count: 0'));
       await tester.pump();
       expect(find.text('count: 1'), findsOneWidget);
-      expect(find.byType(NavigationSidebar), findsOneWidget);
-      expect(find.byType(FloatingNavigationBar), findsNothing);
+      expect(find.byType(NavigationTopBar), findsOneWidget);
+      expect(find.byType(NavigationBottomBar), findsNothing);
 
       for (var width = 1180.0; width >= 500; width -= 20) {
         tester.view.physicalSize = Size(width, 800);
@@ -198,39 +152,31 @@ void main() {
       }
 
       expect(find.text('count: 1'), findsOneWidget);
-      expect(find.byType(NavigationSidebar), findsOneWidget);
-      expect(find.byType(FloatingNavigationBar), findsOneWidget);
+      expect(find.byType(NavigationTopBar), findsNothing);
+      expect(find.byType(NavigationBottomBar), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 150));
       expect(tester.takeException(), isNull);
 
-      final outgoingTools = find.descendant(
-        of: find.byType(NavigationSidebar),
-        matching: _glyph(AppGlyphs.tools),
-      );
-      await tester.tap(outgoingTools, warnIfMissed: false);
-      await tester.pump();
-      expect(container.read(currentPageLabelProvider), PageLabel.dashboard);
-
       await tester.pump(const Duration(milliseconds: 301));
-      expect(find.byType(NavigationSidebar), findsNothing);
-      expect(find.byType(FloatingNavigationBar), findsOneWidget);
+      expect(find.byType(NavigationTopBar), findsNothing);
+      expect(find.byType(NavigationBottomBar), findsOneWidget);
 
       tester.view.physicalSize = const Size(1200, 800);
       container.read(viewSizeProvider.notifier).value = const Size(1200, 800);
       await tester.pump();
 
       expect(find.text('count: 1'), findsOneWidget);
-      expect(find.byType(NavigationSidebar), findsOneWidget);
-      expect(find.byType(FloatingNavigationBar), findsOneWidget);
+      expect(find.byType(NavigationTopBar), findsOneWidget);
+      expect(find.byType(NavigationBottomBar), findsOneWidget);
 
       await tester.pump(const Duration(milliseconds: 301));
-      expect(find.byType(NavigationSidebar), findsOneWidget);
-      expect(find.byType(FloatingNavigationBar), findsNothing);
+      expect(find.byType(NavigationTopBar), findsOneWidget);
+      expect(find.byType(NavigationBottomBar), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
 
-  testWidgets('the sidebar widens in place only at desktop width', (
+  testWidgets('the top navigation spans the window and keeps its icon size', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1200, 800);
@@ -270,32 +216,16 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    final sidebar = find.byType(NavigationSidebar);
-    expect(tester.getSize(sidebar).width, 220);
-
-    await tester.tap(find.byTooltip('Collapse'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(container.read(appSettingProvider).sidebarExpanded, isFalse);
-    expect(tester.getSize(sidebar).width, 48);
-
-    await tester.tap(find.byTooltip('Expand'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(tester.getSize(sidebar).width, 220);
-
+    final bar = find.byType(NavigationTopBar);
+    expect(tester.getSize(bar).width, 1200);
+    expect(tester.getSize(_glyph(AppGlyphs.dashboard)).width, 22);
     tester.view.physicalSize = const Size(800, 800);
     container.read(viewSizeProvider.notifier).value = const Size(800, 800);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(tester.getSize(sidebar).width, 48);
-
-    await tester.tap(find.byTooltip('Expand'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(tester.getSize(sidebar).width, 48);
-    expect(find.text('Tools'), findsNWidgets(2));
-    expect(container.read(appSettingProvider).sidebarExpanded, isTrue);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(bar).width, 800);
+    expect(tester.getSize(_glyph(AppGlyphs.dashboard)).width, 22);
+    expect(find.byTooltip('Expand'), findsNothing);
+    expect(find.byTooltip('Collapse'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -315,7 +245,9 @@ void main() {
                 NavigationItem(
                   glyph: AppGlyphs.dashboard,
                   label: PageLabel.dashboard,
-                  builder: (_) => const ToolsView(),
+                  builder: (_) => const ToolsView(
+                    key: GlobalObjectKey(PageLabel.dashboard),
+                  ),
                 ),
                 NavigationItem(
                   glyph: AppGlyphs.tools,
@@ -377,7 +309,7 @@ void main() {
                 ),
                 NavigationItem(
                   glyph: AppGlyphs.connections,
-                  label: PageLabel.requests,
+                  label: PageLabel.connections,
                   modes: const [
                     NavigationItemMode.desktop,
                     NavigationItemMode.more,
@@ -387,7 +319,8 @@ void main() {
                 NavigationItem(
                   glyph: AppGlyphs.tools,
                   label: PageLabel.tools,
-                  builder: (_) => const ToolsView(),
+                  builder: (_) =>
+                      const ToolsView(key: GlobalObjectKey(PageLabel.tools)),
                 ),
               ],
             ),
@@ -407,7 +340,7 @@ void main() {
       );
       await tester.pump();
       expect(find.byType(ToolsView), findsOneWidget);
-      expect(find.byType(FloatingNavigationBar), findsOneWidget);
+      expect(find.byType(NavigationBottomBar), findsOneWidget);
 
       for (var width = 520.0; width <= 1200; width += 20) {
         tester.view.physicalSize = Size(width, 800);
@@ -418,7 +351,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 301));
       expect(tester.takeException(), isNull);
       expect(find.byType(ToolsView), findsOneWidget);
-      expect(find.byType(NavigationSidebar), findsOneWidget);
+      expect(find.byType(NavigationTopBar), findsOneWidget);
       expect(container.read(currentPageLabelProvider), PageLabel.tools);
 
       for (var width = 1180.0; width >= 500; width -= 20) {
@@ -437,7 +370,6 @@ void main() {
   testWidgets(
     'profile trailing controls stay valid while a maximized window restores',
     (tester) async {
-      FakeDesktopWindow().install();
       tester.view.physicalSize = const Size(1440, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
@@ -551,7 +483,7 @@ void main() {
                     alignment: Alignment.topLeft,
                     child: IconButton(
                       onPressed: () {},
-                      icon: const SizedBox.square(dimension: 24),
+                      icon: const Icon(Icons.more_horiz),
                     ),
                   ),
                 ),
@@ -562,7 +494,7 @@ void main() {
                     alignment: Alignment.topLeft,
                     child: IconButton(
                       onPressed: () {},
-                      icon: const SizedBox.square(dimension: 24),
+                      icon: const Icon(Icons.more_vert),
                     ),
                   ),
                 ),
@@ -582,11 +514,11 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.byType(NavigationSidebar), findsOneWidget);
+      expect(find.byType(NavigationTopBar), findsOneWidget);
 
       bool focusInSidebar() {
         final context = FocusManager.instance.primaryFocus?.context;
-        return context?.findAncestorWidgetOfExactType<NavigationSidebar>() !=
+        return context?.findAncestorWidgetOfExactType<NavigationTopBar>() !=
             null;
       }
 
@@ -609,20 +541,20 @@ void main() {
       }
       expect(focusedSidebarIcon(), AppGlyphs.dashboard);
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
       expect(focusedSidebarIcon(), AppGlyphs.proxies);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
 
       expect(container.read(currentPageLabelProvider), PageLabel.proxies);
-      final sidebar = tester.widget<NavigationSidebar>(
-        find.byType(NavigationSidebar),
+      final sidebar = tester.widget<NavigationTopBar>(
+        find.byType(NavigationTopBar),
       );
       expect(sidebar.selectedIndex, 1);
       expect(focusedSidebarIcon(), AppGlyphs.proxies);
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
       await tester.pump();
       expect(focusedSidebarIcon(), AppGlyphs.dashboard);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -631,7 +563,7 @@ void main() {
       expect(container.read(currentPageLabelProvider), PageLabel.dashboard);
       expect(focusedSidebarIcon(), AppGlyphs.dashboard);
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
 
       expect(focusedSidebarIcon(), AppGlyphs.proxies);
@@ -661,7 +593,7 @@ void main() {
                 child: IconButton(
                   key: const ValueKey('content-action'),
                   onPressed: () {},
-                  icon: const SizedBox.square(dimension: 24),
+                  icon: const Icon(Icons.more_horiz),
                 ),
               ),
             ),
@@ -711,11 +643,10 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.byType(FloatingNavigationBar), findsOneWidget);
+    expect(find.byType(NavigationBottomBar), findsOneWidget);
 
-    FloatingNavigationBar navBar() => tester.widget<FloatingNavigationBar>(
-      find.byType(FloatingNavigationBar),
-    );
+    NavigationBottomBar navBar() =>
+        tester.widget<NavigationBottomBar>(find.byType(NavigationBottomBar));
 
     await tester.tap(_glyph(AppGlyphs.tools));
     await tester.pumpAndSettle();
@@ -725,7 +656,7 @@ void main() {
 
     bool focusInNav() {
       final context = FocusManager.instance.primaryFocus?.context;
-      return context?.findAncestorWidgetOfExactType<FloatingNavigationBar>() !=
+      return context?.findAncestorWidgetOfExactType<NavigationBottomBar>() !=
           null;
     }
 
@@ -810,7 +741,7 @@ void main() {
     await tester.pumpAndSettle();
 
     int selectedIndex() => tester
-        .widget<FloatingNavigationBar>(find.byType(FloatingNavigationBar))
+        .widget<NavigationBottomBar>(find.byType(NavigationBottomBar))
         .selectedIndex;
 
     expect(selectedIndex(), 1);
@@ -830,138 +761,80 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a page inserted before the current one leaves it on screen', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(500, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+  testWidgets(
+    'the flat bottom bar leaves no overlay inset for either saved style',
+    (tester) async {
+      tester.view.physicalSize = const Size(500, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
 
-    NavigationItem item(Glyph glyph, PageLabel label) => NavigationItem(
-      glyph: glyph,
-      label: label,
-      builder: (_) => Center(child: Text('page:${label.name}')),
-    );
-    final dashboard = item(AppGlyphs.dashboard, PageLabel.dashboard);
-    final proxies = item(AppGlyphs.proxies, PageLabel.proxies);
-    final profiles = item(AppGlyphs.profiles, PageLabel.profiles);
-    final tools = item(AppGlyphs.tools, PageLabel.tools);
-    final container = ProviderContainer(
-      overrides: [
-        navigationItemsStateProvider.overrideWith(
-          (ref) =>
-              NavigationItemsState(value: ref.watch(_navigationItemsProvider)),
-        ),
-      ],
-    );
-    addTearDown(container.dispose);
-    globalState.container = container;
-    container.read(viewSizeProvider.notifier).value = const Size(500, 800);
-    container
-        .read(appSettingProvider.notifier)
-        .update((state) => state.copyWith(tabAnimation: TabAnimation.fade));
-    final items = container.read(_navigationItemsProvider.notifier)
-      ..set([dashboard, profiles, tools]);
+      Widget page(String label) {
+        return Builder(
+          builder: (context) =>
+              Text('page:$label inset:${BottomInsetScope.of(context)}'),
+        );
+      }
 
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const TestApp(includeNavigatorKey: false, child: HomePage()),
-      ),
-    );
-    await tester.pump();
-    await tester.tap(_glyph(AppGlyphs.tools));
-    await tester.pumpAndSettle();
-
-    items.set([dashboard, proxies, profiles, tools]);
-    await tester.pumpAndSettle();
-
-    final page = find.text('page:tools');
-    expect(page.hitTestable(), findsOneWidget);
-    expect(
-      tester
-          .widget<Opacity>(
-            find.ancestor(of: page, matching: find.byType(Opacity)).first,
-          )
-          .opacity,
-      1,
-    );
-    expect(tester.getCenter(page).dx, 250);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('a non-floating bottom bar leaves the page no bottom inset', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(500, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-
-    Widget page(String label) {
-      return Builder(
-        builder: (context) =>
-            Text('page:$label inset:${BottomInsetScope.of(context)}'),
-      );
-    }
-
-    final container = ProviderContainer(
-      overrides: [
-        navigationItemsStateProvider.overrideWithValue(
-          NavigationItemsState(
-            value: [
-              NavigationItem(
-                glyph: AppGlyphs.dashboard,
-                label: PageLabel.dashboard,
-                builder: (_) => page('dashboard'),
-              ),
-              NavigationItem(
-                glyph: AppGlyphs.tools,
-                label: PageLabel.tools,
-                builder: (_) => page('tools'),
-              ),
-            ],
+      final container = ProviderContainer(
+        overrides: [
+          navigationItemsStateProvider.overrideWithValue(
+            NavigationItemsState(
+              value: [
+                NavigationItem(
+                  glyph: AppGlyphs.dashboard,
+                  label: PageLabel.dashboard,
+                  builder: (_) => page('dashboard'),
+                ),
+                NavigationItem(
+                  glyph: AppGlyphs.tools,
+                  label: PageLabel.tools,
+                  builder: (_) => page('tools'),
+                ),
+              ],
+            ),
           ),
+        ],
+      );
+      addTearDown(container.dispose);
+      globalState.container = container;
+      container.read(viewSizeProvider.notifier).value = const Size(500, 800);
+      container
+          .read(appSettingProvider.notifier)
+          .update((state) => state.copyWith(floatingNavigationBar: false));
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const TestApp(includeNavigatorKey: false, child: HomePage()),
         ),
-      ],
-    );
-    addTearDown(container.dispose);
-    globalState.container = container;
-    container.read(viewSizeProvider.notifier).value = const Size(500, 800);
-    container
-        .read(appSettingProvider.notifier)
-        .update((state) => state.copyWith(floatingNavigationBar: false));
+      );
+      await tester.pump();
+      expect(find.byType(NavigationBottomBar), findsOneWidget);
+      expect(find.byType(NavigationBar), findsNothing);
+      expect(find.text('page:dashboard inset:0.0'), findsOneWidget);
 
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const TestApp(includeNavigatorKey: false, child: HomePage()),
-      ),
-    );
-    await tester.pump();
-    expect(find.byType(FloatingNavigationBar), findsNothing);
-    expect(find.byType(NavigationBar), findsOneWidget);
-    expect(find.text('page:dashboard inset:0.0'), findsOneWidget);
+      await tester.tap(_glyph(AppGlyphs.tools));
+      await tester.pumpAndSettle();
+      expect(container.read(currentPageLabelProvider), PageLabel.tools);
+      expect(
+        tester
+            .widget<NavigationBottomBar>(find.byType(NavigationBottomBar))
+            .selectedIndex,
+        1,
+      );
 
-    await tester.tap(_glyph(AppGlyphs.tools));
-    await tester.pumpAndSettle();
-    expect(container.read(currentPageLabelProvider), PageLabel.tools);
-    expect(
-      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-      1,
-    );
-
-    container
-        .read(appSettingProvider.notifier)
-        .update((state) => state.copyWith(floatingNavigationBar: true));
-    await tester.pumpAndSettle();
-    expect(find.byType(NavigationBar), findsNothing);
-    expect(find.byType(FloatingNavigationBar), findsOneWidget);
-    expect(find.textContaining('page:tools inset:'), findsOneWidget);
-    expect(find.text('page:tools inset:0.0'), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
+      container
+          .read(appSettingProvider.notifier)
+          .update((state) => state.copyWith(floatingNavigationBar: true));
+      await tester.pumpAndSettle();
+      expect(find.byType(NavigationBar), findsNothing);
+      expect(find.byType(NavigationBottomBar), findsOneWidget);
+      expect(find.textContaining('page:tools inset:'), findsOneWidget);
+      expect(find.text('page:tools inset:0.0'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('the dock over the system bar leaves the content one clearance', (
     tester,
@@ -985,7 +858,7 @@ void main() {
                 NavigationItem(
                   glyph: glyph,
                   label: label,
-                  builder: (_) => Scaffold(
+                  builder: (_) => CommonScaffold(
                     title: label.name,
                     body: Builder(
                       builder: (context) {
@@ -1012,14 +885,12 @@ void main() {
     );
     await tester.pump();
 
-    final dockInset = NavigationDock.insetOf(
-      tester.element(find.byType(NavigationDock)),
-    );
+    final barHeight = tester.getSize(find.byType(NavigationBottomBar)).height;
     final bodyBottom = tester
         .getRect(find.byKey(const ValueKey('body')))
         .bottom;
-    expect(bodyBottom, 800);
-    expect(bodyBottom - inset!, 800 - dockInset);
+    expect(inset, 0);
+    expect(bodyBottom, 800 - barHeight);
     expect(tester.takeException(), isNull);
   });
 
@@ -1089,214 +960,6 @@ void main() {
     expect(tester.getTopLeft(find.text('page:tools')).dx, start);
     expect(tester.takeException(), isNull);
   });
-
-  for (final animation in TabAnimation.values) {
-    testWidgets('a ${animation.name} tab switch draws moving pages from '
-        'snapshots and resting ones live', (tester) async {
-      tester.view.physicalSize = const Size(500, 800);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      final container = ProviderContainer(
-        overrides: [
-          navigationItemsStateProvider.overrideWithValue(
-            NavigationItemsState(
-              value: [
-                NavigationItem(
-                  glyph: AppGlyphs.dashboard,
-                  label: PageLabel.dashboard,
-                  builder: (_) => const Text('page:dashboard'),
-                ),
-                NavigationItem(
-                  glyph: AppGlyphs.tools,
-                  label: PageLabel.tools,
-                  builder: (_) => const Text('page:tools'),
-                ),
-              ],
-            ),
-          ),
-        ],
-      );
-      addTearDown(container.dispose);
-      globalState.container = container;
-      container.read(viewSizeProvider.notifier).value = const Size(500, 800);
-      container
-          .read(appSettingProvider.notifier)
-          .update((state) => state.copyWith(tabAnimation: animation));
-
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: const TestApp(includeNavigatorKey: false, child: HomePage()),
-        ),
-      );
-      await tester.pump();
-
-      bool snapshots(String text) => tester
-          .widget<SnapshotWidget>(
-            find
-                .ancestor(
-                  of: find.text(text),
-                  matching: find.byType(SnapshotWidget),
-                )
-                .first,
-          )
-          .controller
-          .allowSnapshotting;
-
-      expect(snapshots('page:dashboard'), isFalse);
-
-      container.read(currentPageLabelProvider.notifier).toPage(PageLabel.tools);
-      await tester.pump();
-      expect(tester.getTopLeft(find.text('page:dashboard')).dx, 0);
-      expect(snapshots('page:dashboard'), isTrue);
-
-      await tester.pump(const Duration(milliseconds: 60));
-      expect(snapshots('page:dashboard'), isTrue);
-      expect(snapshots('page:tools'), isTrue);
-
-      await tester.pumpAndSettle();
-      expect(snapshots('page:tools'), isFalse);
-      expect(tester.takeException(), isNull);
-    });
-  }
-
-  testWidgets('mobile pages scroll on controllers of their own, not the '
-      'route\'s primary one they would share', (tester) async {
-    tester.view.physicalSize = const Size(400, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-
-    final container = ProviderContainer(
-      overrides: [
-        profilesProvider.overrideWith(TestProfiles.new),
-        navigationItemsStateProvider.overrideWithValue(
-          NavigationItemsState(
-            value: [
-              NavigationItem(
-                glyph: AppGlyphs.dashboard,
-                label: PageLabel.dashboard,
-                builder: (_) =>
-                    const DashboardView(platform: SupportPlatform.Android),
-              ),
-              NavigationItem(
-                glyph: AppGlyphs.tools,
-                label: PageLabel.tools,
-                builder: (_) => const ToolsView(),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-    addTearDown(container.dispose);
-    globalState.container = container;
-    container.read(viewSizeProvider.notifier).value = const Size(400, 800);
-
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const TestApp(includeNavigatorKey: false, child: HomePage()),
-      ),
-    );
-    await tester.pump();
-    container.read(currentPageLabelProvider.notifier).toPage(PageLabel.tools);
-    await tester.pumpAndSettle();
-
-    final primary = PrimaryScrollController.of(
-      tester.element(find.byType(ToolsView)),
-    );
-    expect(find.byType(DashboardView, skipOffstage: false), findsOneWidget);
-    expect(primary.hasClients, isFalse);
-
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(seconds: 5));
-  });
-
-  for (final animation in TabAnimation.values) {
-    testWidgets('tools opens at the top with fractional safe areas during a '
-        '${animation.name} tab switch and retains user scrolling', (
-      tester,
-    ) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
-      tester.view.physicalSize = const Size(1184, 2560);
-      tester.view.devicePixelRatio = 3;
-      tester.view.padding = const FakeViewPadding(top: 85.2, bottom: 60);
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPadding);
-
-      final container = ProviderContainer(
-        overrides: [
-          profilesProvider.overrideWith(TestProfiles.new),
-          navigationItemsStateProvider.overrideWithValue(
-            NavigationItemsState(
-              value: navigation
-                  .getItems(openLogs: true, hasProxies: true)
-                  .map(
-                    (item) => item.label == PageLabel.tools
-                        ? item
-                        : item.copyWith(
-                            builder: (_) => const SizedBox.shrink(),
-                          ),
-                  )
-                  .toList(),
-            ),
-          ),
-        ],
-      );
-      addTearDown(container.dispose);
-      globalState.container = container;
-      container.read(viewSizeProvider.notifier).value = const Size(
-        1184 / 3,
-        2560 / 3,
-      );
-      container
-          .read(appSettingProvider.notifier)
-          .update((state) => state.copyWith(tabAnimation: animation));
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: const TestApp(includeNavigatorKey: false, child: HomePage()),
-        ),
-      );
-      await tester.pump();
-
-      final scrollable = find.descendant(
-        of: find.byType(ToolsView),
-        matching: find.byType(Scrollable),
-      );
-      ScrollPosition position() =>
-          tester.state<ScrollableState>(scrollable).position;
-      await tester.tap(_glyph(AppGlyphs.tools));
-      await tester.pump();
-      for (var frame = 0; frame < 40; frame++) {
-        await tester.pump(const Duration(milliseconds: 16));
-        if (scrollable.evaluate().isNotEmpty) {
-          expect(position().pixels, 0, reason: 'frame $frame');
-        }
-      }
-      await tester.pumpAndSettle();
-      expect(scrollable, findsOneWidget);
-      expect(position().pixels, 0);
-      expect(position().maxScrollExtent, greaterThan(0));
-
-      await tester.drag(find.byType(PrismListView), const Offset(0, -80));
-      await tester.pumpAndSettle();
-      final savedOffset = position().pixels;
-      expect(savedOffset, greaterThan(0));
-      await tester.tap(_glyph(AppGlyphs.dashboard));
-      await tester.pumpAndSettle();
-      await tester.tap(_glyph(AppGlyphs.tools));
-      await tester.pumpAndSettle();
-
-      expect(position().pixels, savedOffset);
-      expect(tester.takeException(), isNull);
-    });
-  }
 
   testWidgets('a far mobile page switch builds no page in between', (
     tester,
@@ -1374,7 +1037,7 @@ void main() {
               NavigationItem(
                 glyph: AppGlyphs.dashboard,
                 label: PageLabel.dashboard,
-                builder: (_) => Scaffold(
+                builder: (_) => CommonScaffold(
                   title: 'Search page',
                   searchState: AppBarSearchState(
                     onSearch: (value) {
@@ -1442,7 +1105,8 @@ void main() {
               NavigationItem(
                 glyph: AppGlyphs.profiles,
                 label: PageLabel.profiles,
-                builder: (_) => const Center(child: ActivityIndicator()),
+                builder: (_) =>
+                    const Center(child: CircularProgressIndicator()),
               ),
             ],
           ),
@@ -1462,7 +1126,7 @@ void main() {
     await tester.pump();
 
     Finder railIcon(Glyph glyph) => find.descendant(
-      of: find.byType(NavigationSidebar),
+      of: find.byType(NavigationTopBar),
       matching: _glyph(glyph),
     );
 
@@ -1474,7 +1138,10 @@ void main() {
     await tester.tap(railIcon(AppGlyphs.dashboard));
     await tester.pumpAndSettle();
 
-    expect(find.byType(ActivityIndicator, skipOffstage: false), findsOneWidget);
+    expect(
+      find.byType(CircularProgressIndicator, skipOffstage: false),
+      findsOneWidget,
+    );
     expect(tester.binding.hasScheduledFrame, isFalse);
   });
 
@@ -1530,7 +1197,7 @@ void main() {
     await tester.enterText(find.byType(TextField), 'needle');
     expect(query, 'needle');
 
-    final navigationRail = find.byType(NavigationSidebar);
+    final navigationRail = find.byType(NavigationTopBar);
     await tester.tap(
       find.descendant(of: navigationRail, matching: _glyph(AppGlyphs.tools)),
     );
@@ -1566,7 +1233,10 @@ void main() {
               NavigationItem(
                 glyph: AppGlyphs.dashboard,
                 label: PageLabel.dashboard,
-                builder: (_) => _PageOpener(onClosed: results.add),
+                builder: (_) => _PageOpener(
+                  key: const GlobalObjectKey(PageLabel.dashboard),
+                  onClosed: results.add,
+                ),
               ),
               NavigationItem(
                 glyph: AppGlyphs.tools,
@@ -1594,7 +1264,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       ModalRoute.of(tester.element(find.text('Sub page'))),
-      isA<FadePageRoute<String>>(),
+      isA<CommonDesktopRoute<String>>(),
     );
 
     tester.view.physicalSize = const Size(500, 800);
@@ -1603,7 +1273,7 @@ void main() {
 
     expect(find.text('Sub page'), findsOneWidget);
     final reopened = tester.element(find.text('Sub page'));
-    expect(ModalRoute.of(reopened), isA<CardPageRoute<String>>());
+    expect(ModalRoute.of(reopened), isA<CommonRoute<String>>());
     expect(results, isEmpty);
 
     Navigator.of(reopened).pop('done');
@@ -1666,10 +1336,10 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.byType(NavigationSidebar), findsOneWidget);
+      expect(find.byType(NavigationTopBar), findsOneWidget);
 
       Finder railIcon(Glyph glyph) => find.descendant(
-        of: find.byType(NavigationSidebar),
+        of: find.byType(NavigationTopBar),
         matching: _glyph(glyph),
       );
 
@@ -1683,7 +1353,7 @@ void main() {
 
       bool focusInSidebar() {
         final context = FocusManager.instance.primaryFocus?.context;
-        return context?.findAncestorWidgetOfExactType<NavigationSidebar>() !=
+        return context?.findAncestorWidgetOfExactType<NavigationTopBar>() !=
             null;
       }
 
@@ -1712,14 +1382,14 @@ class _ThemeManagedTestApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return PrismApp(
+    return MaterialApp(
       navigatorKey: globalState.navigatorKey,
       localizationsDelegates: const [
-        appLocalizationsDelegate,
+        AppLocalizations.delegate,
         AppUiLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ],
-      supportedLocales: AppLocalizations.supportedLocales,
+      supportedLocales: AppLocalizations.delegate.supportedLocales,
       builder: (_, child) => ThemeManager(child: child!),
       home: const HomePage(),
     );
@@ -1727,7 +1397,7 @@ class _ThemeManagedTestApp extends StatelessWidget {
 }
 
 class _StatefulContent extends StatefulWidget {
-  const _StatefulContent();
+  const _StatefulContent({super.key});
 
   @override
   State<_StatefulContent> createState() => _StatefulContentState();
@@ -1738,7 +1408,7 @@ class _StatefulContentState extends State<_StatefulContent> {
 
   @override
   Widget build(BuildContext context) {
-    return TestRow(
+    return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16),
       leading: const SizedBox(width: 80),
       title: TextButton(
@@ -1764,8 +1434,8 @@ class _NestedSearchLauncher extends StatelessWidget {
       child: FilledButton(
         onPressed: () {
           Navigator.of(context).push(
-            HostPageRoute(
-              builder: (_) => Scaffold(
+            MaterialPageRoute(
+              builder: (_) => CommonScaffold(
                 title: 'Nested search',
                 searchState: AppBarSearchState(onSearch: onSearch),
                 body: const SizedBox(),
@@ -1782,7 +1452,7 @@ class _NestedSearchLauncher extends StatelessWidget {
 class _PageOpener extends StatelessWidget {
   final ValueChanged<String?> onClosed;
 
-  const _PageOpener({required this.onClosed});
+  const _PageOpener({super.key, required this.onClosed});
 
   @override
   Widget build(BuildContext context) {
@@ -1792,7 +1462,7 @@ class _PageOpener extends StatelessWidget {
           onClosed(
             await BaseNavigator.push<String>(
               context,
-              const HostScaffold(body: Center(child: Text('Sub page'))),
+              const Scaffold(body: Center(child: Text('Sub page'))),
             ),
           );
         },

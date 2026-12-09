@@ -1,7 +1,7 @@
 {
   "methodCall": {
-    "id": "config.update#contract",
-    "method": "config.update",
+    "id": "updateConfig#contract",
+    "method": "updateConfig",
     "arguments": {
       "mixed-port": 7890,
       "allow-lan": true,
@@ -28,23 +28,23 @@
     ]
   },
   "successResponse": {
-    "id": "config.update#contract",
-    "result": null
+    "id": "updateConfig#contract",
+    "result": ""
   },
   "structuredResponse": {
-    "id": "traffic.current#contract",
+    "id": "getTraffic#contract",
     "result": {
       "up": 12,
       "down": 34
     }
   },
   "spilledResponse": {
-    "id": "config.read#spilled",
+    "id": "getConfig#spilled",
     "result": null,
     "file": "/home/responses/1234.json"
   },
   "errorResponse": {
-    "id": "config.read#contract",
+    "id": "getConfig#contract",
     "result": null,
     "error": {
       "code": "core_error",

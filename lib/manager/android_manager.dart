@@ -7,9 +7,8 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/providers.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:prism_ui/banner.dart';
 
 class AndroidManager extends ConsumerStatefulWidget {
   final Widget child;
@@ -80,12 +79,9 @@ class _AndroidContainerState extends ConsumerState<AndroidManager>
   }
 
   @override
-  void onServiceStopped([ServiceStartFailure? failure]) {
+  void onServiceStopped() {
     unawaited(ref.read(setupActionProvider.notifier).setRunning(false));
-    if (failure != null) {
-      dialogs.showBanner(failure.label, level: BannerLevel.error);
-    }
-    super.onServiceStopped(failure);
+    super.onServiceStopped();
   }
 
   @override

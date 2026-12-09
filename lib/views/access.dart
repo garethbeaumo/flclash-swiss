@@ -8,7 +8,7 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -21,41 +21,43 @@ class AccessView extends ConsumerStatefulWidget {
 
 class _AccessViewState extends ConsumerState<AccessView>
     with RouteSettledMixin<AccessView> {
-  late List<String> _pinedList;
+  late ScrollController _controller;
+  List<String>? _pinedList;
+  bool _isInit = false;
   bool _installedAppsPermissionGranted = true;
-  late bool _loaded = ref.read(packagesProvider).isNotEmpty;
+
+  final _completer = Completer();
 
   @override
   void initState() {
     super.initState();
-    _pinedList = ref.read(accessControlStateProvider).currentList;
+    _controller = sheetScrollController(context);
+    final accessControl = ref
+        .read(vpnSettingProvider.select((state) => state.accessControlProps))
+        .copyWith();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      ref.read(accessControlStateProvider.notifier).value = accessControl;
+      _isInit = true;
+      _pinList();
+    });
     ref.listenManual(
       accessControlStateProvider.select((state) => state.mode),
       (_, _) => _pinList(),
     );
+    _completer.complete(_loadPackages());
   }
 
   @override
-  void didSettleRoute() => unawaited(_loadOnArrival());
-
-  Future<void> _loadOnArrival() async {
-    await whenNothingAnimates(besides: _loaded ? 0 : 1);
-    if (mounted) {
-      await _loadFirstPackages();
-    }
-  }
-
-  Future<void> _loadFirstPackages() async {
-    await _loadPackages().catchError((Object _) {});
-    if (mounted && !_loaded) {
-      setState(() => _loaded = true);
-    }
-  }
+  void didSettleRoute() => setState(() {});
 
   Future<void> _loadPackages() async {
     final action = ref.read(systemActionProvider.notifier);
-    await action.getPackages();
-    final granted = await action.isInstalledAppsPermissionGranted();
+    final packages = await action.getPackages();
+    final granted =
+        packages.isNotEmpty || await action.isInstalledAppsPermissionGranted();
     if (!mounted || granted == _installedAppsPermissionGranted) {
       return;
     }
@@ -88,12 +90,18 @@ class _AccessViewState extends ConsumerState<AccessView>
   }
 
   void _pinList() {
-    if (!mounted) {
+    if (!_isInit || !mounted) {
       return;
     }
     setState(() {
       _pinedList = ref.read(accessControlStateProvider).currentList;
     });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
   }
 
   IconButtonData _buildSelectAllAction({
@@ -114,55 +122,43 @@ class _AccessViewState extends ConsumerState<AccessView>
     }
 
     final appLocalizations = context.appLocalizations;
-    final enabled = allValueList.isNotEmpty;
     return isSelectedAll
         ? IconButtonData(
             glyph: AppGlyphs.deselect,
             tooltip: appLocalizations.cancelSelectAll,
-            onPressed: enabled ? onPressed : null,
+            onPressed: onPressed,
           )
         : IconButtonData(
             glyph: AppGlyphs.selectAll,
             tooltip: appLocalizations.selectAll,
-            onPressed: enabled ? onPressed : null,
+            onPressed: onPressed,
           );
   }
 
   Future<void> _intelligentSelected() async {
-    final packages = ref.read(packagesProvider);
-    if (packages.isEmpty) {
-      return;
-    }
-    final action = ref.read(systemActionProvider.notifier);
-    final chinaPackageNames = await globalState.loadingRun<List<String>>(
-      action.getChinaPackageNames,
-      tag: LoadingTag.access,
+    final packageNames = ref.read(
+      packagesProvider.select((state) => state.map((item) => item.packageName)),
     );
-    if (chinaPackageNames == null || !mounted) {
+    if (packageNames.isEmpty) {
       return;
     }
-    final china = chinaPackageNames.toSet();
-    _update((state) {
-      final visible = packages
-          .whereVisible(
-            isFilterSystemApp: state.isFilterSystemApp,
-            isFilterNonInternetApp: state.isFilterNonInternetApp,
-          )
-          .map((item) => item.packageName)
-          .toSet();
-      List<String> withVisible(List<String> list, bool Function(String) test) {
-        final hidden = list.where((item) => !visible.contains(item));
-        return [...hidden, ...visible.where(test)];
-      }
-
-      return state.copyWith(
-        acceptList: withVisible(
-          state.acceptList,
-          (item) => !china.contains(item),
-        ),
-        rejectList: withVisible(state.rejectList, china.contains),
-      );
-    });
+    final selectedPackageNames =
+        (await globalState.loadingRun<List<String>>(() async {
+          return await app?.getChinaPackageNames() ?? [];
+        }, tag: LoadingTag.access))?.toSet() ??
+        {};
+    final acceptList = packageNames
+        .where((item) => !selectedPackageNames.contains(item))
+        .toList();
+    final rejectList = packageNames
+        .where((item) => selectedPackageNames.contains(item))
+        .toList();
+    ref
+        .read(accessControlStateProvider.notifier)
+        .update(
+          (state) =>
+              state.copyWith(acceptList: acceptList, rejectList: rejectList),
+        );
   }
 
   void _handleSelected(String packageName) {
@@ -190,8 +186,27 @@ class _AccessViewState extends ConsumerState<AccessView>
     }
   }
 
-  AccessControlProps _withSortedList(AccessControlProps accessControl) =>
-      accessControl.copyWithNewList([...accessControl.currentList]..sort());
+  AccessControlProps _getRealAccessControlProps(
+    AccessControlProps accessControl,
+  ) {
+    final packages = ref.read(packagesProvider);
+    if (packages.isEmpty) {
+      return accessControl;
+    }
+    final viewPackageNames = packages
+        .whereVisible(
+          isFilterSystemApp: accessControl.isFilterSystemApp,
+          isFilterNonInternetApp: accessControl.isFilterNonInternetApp,
+        )
+        .map((item) => item.packageName)
+        .toSet();
+    return accessControl.copyWithNewList(
+      accessControl.currentList
+          .where((item) => viewPackageNames.contains(item))
+          .toList()
+        ..sort(),
+    );
+  }
 
   void _handleSave() {
     final accessControl = ref.read(accessControlStateProvider);
@@ -199,7 +214,7 @@ class _AccessViewState extends ConsumerState<AccessView>
         .read(vpnSettingProvider.notifier)
         .update(
           (state) => state.copyWith(
-            accessControlProps: _withSortedList(accessControl),
+            accessControlProps: _getRealAccessControlProps(accessControl),
           ),
         );
   }
@@ -214,22 +229,18 @@ class _AccessViewState extends ConsumerState<AccessView>
   }
 
   Future<void> _importFormClipboard() async {
-    final appLocalizations = context.appLocalizations;
     await globalState.safeRun(() async {
       final data = await Clipboard.getData('text/plain');
       final text = data?.text;
       if (text == null) return;
-      final list = _parsePackageNames(text);
-      if (list.isEmpty) {
-        throw MessageException(appLocalizations.clipboardNoPackageNames);
-      }
+      final list = text.split('\n');
       ref
           .read(accessControlStateProvider.notifier)
-          .update((state) => state.copyWithNewList(list));
+          .update((state) => state.copyWithNewList(list.toSet().toList()));
     });
   }
 
-  List<PopupMenuItem> _buildMenuItems(
+  List<CommonPopupMenuItem> _buildMenuItems(
     BuildContext context,
     AccessControlProps accessControl,
   ) {
@@ -239,24 +250,24 @@ class _AccessViewState extends ConsumerState<AccessView>
       AccessControlMode.rejectSelected => appLocalizations.blacklistMode,
     };
     return [
-      PopupMenuItem(
+      CommonPopupMenuItem(
         glyph: AppGlyphs.toggleOn,
         label: appLocalizations.turnOn,
         checked: accessControl.enable,
-        section: PopupMenuSection(title: appLocalizations.accessControl),
+        section: CommonPopupMenuSection(title: appLocalizations.accessControl),
         onPressed: () => _update((state) => state.copyWith(enable: true)),
       ),
-      PopupMenuItem(
+      CommonPopupMenuItem(
         glyph: AppGlyphs.toggle,
         label: appLocalizations.turnOff,
         checked: !accessControl.enable,
         onPressed: () => _update((state) => state.copyWith(enable: false)),
       ),
-      PopupMenuItem(
+      CommonPopupMenuItem(
         glyph: AppGlyphs.sliders,
         label: appLocalizations.settings,
         subtitle: modeText(accessControl.mode),
-        section: const PopupMenuSection(),
+        section: const CommonPopupMenuSection(),
         subItems: [
           ..._optionsSection(
             title: appLocalizations.mode,
@@ -278,20 +289,18 @@ class _AccessViewState extends ConsumerState<AccessView>
             onSelected: (sort) =>
                 _update((state) => state.copyWith(sort: sort)),
           ),
-          PopupMenuItem(
+          CommonPopupMenuItem(
             label: appLocalizations.systemApp,
             checked: !accessControl.isFilterSystemApp,
-            keepsOpen: true,
-            section: PopupMenuSection(title: appLocalizations.source),
+            section: CommonPopupMenuSection(title: appLocalizations.source),
             onPressed: () => _update(
               (state) =>
                   state.copyWith(isFilterSystemApp: !state.isFilterSystemApp),
             ),
           ),
-          PopupMenuItem(
+          CommonPopupMenuItem(
             label: appLocalizations.noNetworkApp,
             checked: !accessControl.isFilterNonInternetApp,
-            keepsOpen: true,
             onPressed: () => _update(
               (state) => state.copyWith(
                 isFilterNonInternetApp: !state.isFilterNonInternetApp,
@@ -300,21 +309,21 @@ class _AccessViewState extends ConsumerState<AccessView>
           ),
         ],
       ),
-      PopupMenuItem(
+      CommonPopupMenuItem(
         glyph: AppGlyphs.moreCircle,
         label: appLocalizations.action,
         subItems: [
-          PopupMenuItem(
+          CommonPopupMenuItem(
             glyph: AppGlyphs.sparkle,
             label: appLocalizations.intelligentSelected,
             onPressed: _intelligentSelected,
           ),
-          PopupMenuItem(
+          CommonPopupMenuItem(
             glyph: AppGlyphs.copy,
             label: appLocalizations.clipboardExport,
             onPressed: _exportToClipboard,
           ),
-          PopupMenuItem(
+          CommonPopupMenuItem(
             glyph: AppGlyphs.paste,
             label: appLocalizations.clipboardImport,
             onPressed: _importFormClipboard,
@@ -326,17 +335,49 @@ class _AccessViewState extends ConsumerState<AccessView>
 
   Widget _buildContent({
     required List<Package> packages,
+    required Set<String> selected,
     required bool isSearching,
   }) {
-    return NullStatusSwitcher(
-      isLoading: !_loaded,
-      isEmpty: packages.isEmpty,
-      isSearching: isSearching,
-      nullStatus: NullStatus(
-        label: context.appLocalizations.noData,
-        illustration: NullStatusIllustration.apps,
-      ),
-      child: _PackageList(packages: packages, onSelected: _handleSelected),
+    return FutureBuilder(
+      future: _completer.future,
+      builder: (context, snapshot) {
+        final appLocalizations = context.appLocalizations;
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CommonCircleLoading.page());
+        }
+        return NullStatusSwitcher(
+          isEmpty: packages.isEmpty,
+          isSearching: isSearching,
+          nullStatus: NullStatus(
+            label: appLocalizations.noData,
+            illustration: NullStatusIllustration.apps,
+          ),
+          child: CommonScrollBar(
+            controller: _controller,
+            child: ListView.builder(
+              controller: _controller,
+              padding: EdgeInsets.only(
+                top: context.contentTopPadding,
+                bottom: context.bottomInset,
+              ),
+              scrollCacheExtent: arrivalScrollCacheExtent(routeSettled),
+              itemCount: packages.length,
+              itemExtent: 72,
+              itemBuilder: (_, index) {
+                final package = packages[index];
+                return PackageListItem(
+                  key: Key(package.packageName),
+                  package: package,
+                  value: selected.contains(package.packageName),
+                  onChanged: (value) {
+                    _handleSelected(package.packageName);
+                  },
+                );
+              },
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -365,54 +406,45 @@ class _AccessViewState extends ConsumerState<AccessView>
     final isLoading = ref.watch(loadingProvider(LoadingTag.access));
     final query = SearchQuery(ref.watch(queryProvider(QueryTag.access)));
     final packages = ref.watch(packagesProvider);
-    final accessControl = ref.watch(
-      accessControlStateProvider.select(_withoutLists),
-    );
+    final accessControl = ref.watch(accessControlStateProvider);
     final viewPackages = packages
         .getViewList(
-          pinedList: _pinedList,
+          pinedList: _pinedList ?? [],
           sortType: accessControl.sort,
           isFilterNonInternetApp: accessControl.isFilterNonInternetApp,
           isFilterSystemApp: accessControl.isFilterSystemApp,
         )
         .whereMatches(query, (package) => [package.label, package.packageName])
         .toList();
-    final viewPackageNames = {
-      for (final package in viewPackages) package.packageName,
-    };
+    final currentList = accessControl.currentList;
+    final viewPackageNameList = viewPackages.map((e) => e.packageName).toList();
+    final valueList = currentList.intersection(viewPackageNameList);
     final needsInstalledAppsPermission =
         packages.isEmpty && !_installedAppsPermissionGranted;
-    // Only a choice of the user's changes the bar: a list still loading or
-    // filtered empty disables select all instead of taking it away.
     final selectAllAction =
-        accessControl.enable && !needsInstalledAppsPermission
+        accessControl.enable &&
+            !needsInstalledAppsPermission &&
+            viewPackageNameList.isNotEmpty
         ? _buildSelectAllAction(
-            isSelectedAll: ref.watch(
-              accessControlStateProvider.select(
-                (state) =>
-                    viewPackageNames.isNotEmpty &&
-                    state.currentList.toSet().containsAll(viewPackageNames),
-              ),
-            ),
-            allValueList: viewPackageNames.toList(),
+            isSelectedAll: valueList.length == viewPackageNameList.length,
+            allValueList: viewPackageNameList,
           )
         : null;
-    final saved = _withSortedList(
-      ref.watch(vpnSettingProvider.select((state) => state.accessControlProps)),
-    );
     final hasChanges = ref.watch(
-      accessControlStateProvider.select(
-        (state) => _withSortedList(state) != saved,
+      vpnSettingProvider.select(
+        (state) =>
+            _getRealAccessControlProps(state.accessControlProps) !=
+            _getRealAccessControlProps(accessControl),
       ),
     );
-    return PopGuard(
+    return CommonPopScope(
       onPop: hasChanges
           ? (_) {
               _handleBack();
               return false;
             }
           : null,
-      child: Scaffold(
+      child: CommonScaffold(
         isLoading: isLoading,
         searchState: AppBarSearchState(onSearch: _onSearch),
         searchActions: [?selectAllAction],
@@ -432,12 +464,7 @@ class _AccessViewState extends ConsumerState<AccessView>
             : FloatingFootBar(
                 bar: _AccessStatus(
                   accessControl: accessControl,
-                  installedPackageNames: {
-                    for (final package in packages) package.packageName,
-                  },
-                  onAuthorize: _installedAppsPermissionGranted
-                      ? null
-                      : _handleGrantInstalledAppsPermission,
+                  selectedCount: valueList.length,
                   onEnable: () =>
                       _update((state) => state.copyWith(enable: true)),
                 ),
@@ -445,6 +472,7 @@ class _AccessViewState extends ConsumerState<AccessView>
                   status: !accessControl.enable,
                   child: _buildContent(
                     packages: viewPackages,
+                    selected: valueList.toSet(),
                     isSearching: query.isNotEmpty,
                   ),
                 ),
@@ -454,107 +482,23 @@ class _AccessViewState extends ConsumerState<AccessView>
   }
 }
 
-AccessControlProps _withoutLists(AccessControlProps state) =>
-    state.copyWith(acceptList: const [], rejectList: const []);
-
-final _packageNamePattern = RegExp(r'^[a-zA-Z]\w*(\.[a-zA-Z]\w*)+$');
-
-List<String> _parsePackageNames(String text) => text
-    .split('\n')
-    .map((line) => line.trim())
-    .where(_packageNamePattern.hasMatch)
-    .toSet()
-    .toList();
-
-class _PackageList extends ConsumerStatefulWidget {
-  const _PackageList({required this.packages, required this.onSelected});
-
-  final List<Package> packages;
-  final ValueSetter<String> onSelected;
-
-  @override
-  ConsumerState<_PackageList> createState() => _PackageListState();
-}
-
-class _PackageListState extends ConsumerState<_PackageList>
-    with ArrivalCacheExtentMixin<_PackageList> {
-  late final ScrollController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = sheetScrollController(context);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final packages = widget.packages;
-    final selected = ref
-        .watch(accessControlStateProvider.select((state) => state.currentList))
-        .toSet();
-    return Scrollbar(
-      controller: _controller,
-      child: PrismListView(
-        controller: _controller,
-        padding: EdgeInsets.only(
-          top: context.contentTopPadding,
-          bottom: context.bottomInset,
-        ),
-        scrollCacheExtent: arrivalCacheExtent,
-        itemCount: packages.length,
-        itemExtent: 72,
-        itemBuilder: (_, index) {
-          final package = packages[index];
-          final value = selected.contains(package.packageName);
-          return MemoBuilder(
-            key: Key(package.packageName),
-            inputs: [package, value],
-            builder: (_) => PackageListItem(
-              package: package,
-              value: value,
-              onChanged: (_) => widget.onSelected(package.packageName),
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _AccessStatus extends ConsumerWidget {
+class _AccessStatus extends StatelessWidget {
   const _AccessStatus({
     required this.accessControl,
-    required this.installedPackageNames,
-    required this.onAuthorize,
+    required this.selectedCount,
     required this.onEnable,
   });
 
   final AccessControlProps accessControl;
-  final Set<String> installedPackageNames;
-  final VoidCallback? onAuthorize;
+  final int selectedCount;
   final VoidCallback onEnable;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final selectedCount = ref.watch(
-      accessControlStateProvider.select(
-        (state) =>
-            state.currentList.where(installedPackageNames.contains).length,
-      ),
-    );
+  Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
     final colorScheme = context.colorScheme;
     final enabled = accessControl.enable;
-    final authorizes = enabled && onAuthorize != null;
-    final description = authorizes
-        ? appLocalizations.installedAppsPermissionRequired
-        : enabled
+    final description = enabled
         ? switch (accessControl.mode) {
             AccessControlMode.acceptSelected =>
               appLocalizations.accessControlAllowDesc,
@@ -563,17 +507,12 @@ class _AccessStatus extends ConsumerWidget {
           }
         : appLocalizations.accessControlDisabledDesc;
     return Padding(
-      padding: EdgeInsetsDirectional.fromSTEB(
-        16,
-        6,
-        enabled && !authorizes ? 16 : 8,
-        6,
-      ),
+      padding: EdgeInsetsDirectional.fromSTEB(16, 6, enabled ? 16 : 8, 6),
       child: Row(
         spacing: 12,
         children: [
           GlyphIcon(
-            enabled && !authorizes ? AppGlyphs.appsList : AppGlyphs.info,
+            enabled ? AppGlyphs.appsList : AppGlyphs.info,
             size: 20,
             color: colorScheme.onSurfaceVariant,
           ),
@@ -587,13 +526,7 @@ class _AccessStatus extends ConsumerWidget {
                   .copyWith(color: colorScheme.onSurface),
             ),
           ),
-          if (authorizes)
-            TonalButton(
-              size: TonalButtonSize.compact,
-              label: appLocalizations.authorize,
-              onPressed: onAuthorize,
-            )
-          else if (enabled)
+          if (enabled)
             TonalChip(
               label: appLocalizations.accessControlSelectedCount(selectedCount),
               color: colorScheme.primary.opacity15,
@@ -643,7 +576,7 @@ class PackageListItem extends StatelessWidget {
   }
 }
 
-List<PopupMenuItem> _optionsSection<T>({
+List<CommonPopupMenuItem> _optionsSection<T>({
   required String title,
   required List<T> options,
   required T value,
@@ -652,11 +585,11 @@ List<PopupMenuItem> _optionsSection<T>({
 }) {
   return [
     for (final option in options)
-      PopupMenuItem(
+      CommonPopupMenuItem(
         label: textOf(option),
         checked: option == value,
         section: option == options.first
-            ? PopupMenuSection(title: title)
+            ? CommonPopupMenuSection(title: title)
             : null,
         onPressed: () => onSelected(option),
       ),

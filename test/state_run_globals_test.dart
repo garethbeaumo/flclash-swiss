@@ -1,5 +1,6 @@
 import 'package:fl_clash/bootstrap.dart';
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/models/clash_config.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/state.dart';
@@ -44,7 +45,7 @@ void main() {
       setGlobalUa('');
 
       expect(globalState.ua, _packageInfo.ua);
-      expect(globalState.ua, contains('FlClash/v1.2.3'));
+      expect(globalState.ua, contains('FlClash SwissStyle/v1.2.3'));
     });
 
     test('prefers the configured global user agent', () {
@@ -58,6 +59,11 @@ void main() {
 
       expect(globalState.ua, _packageInfo.ua);
     });
+  });
+
+  test('the default TUN device keeps its stable host identity', () {
+    expect(defaultTun.device, 'FlClash');
+    expect(Tun.fromJson({}).device, 'FlClash');
   });
 
   group('attach', () {

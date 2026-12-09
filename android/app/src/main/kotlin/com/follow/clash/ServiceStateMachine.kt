@@ -37,11 +37,6 @@ private enum class StartOutcome {
     SUPERSEDED,
 }
 
-internal enum class StartFailure(val code: String) {
-    VPN_PERMISSION("vpn_permission"),
-    SERVICE("service"),
-}
-
 /**
  * Callers request a transition; the newest request always wins. No step assigns [runState]:
  * [publish] derives it from the latest intent, the transition in flight and what the host really
@@ -188,7 +183,6 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
 
     private fun applySharedState() {
         host.updateNotificationParams(notificationParams(sharedState))
-        host.updateMitm(sharedState.mitm)
     }
 
     private suspend fun setupCore(): Boolean {
@@ -220,47 +214,44 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
     }
 
     private suspend fun start(request: RunRequest): StartOutcome {
-        val failure = try {
+        val started = try {
             startPreparationLock.withLock { runStart(request) }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             host.log("Unable to process service start request: $error")
-            StartFailure.SERVICE
+            false
         }
-        return if (failure == null) StartOutcome.STARTED else abandon(request, failure)
+        return if (started) StartOutcome.STARTED else abandon(request)
     }
 
-    private suspend fun abandon(request: RunRequest, failure: StartFailure? = null): StartOutcome {
+    private suspend fun abandon(request: RunRequest): StartOutcome {
         val dropped = arbiter.resetToStopped(request)
         reconcileStopped()
         if (!dropped) {
             return StartOutcome.SUPERSEDED
         }
-        host.notifyStopped(failure)
+        host.notifyStopped()
         return StartOutcome.FAILED
     }
 
-    /** Null once the service runs as asked; a request no longer current is never reported. */
-    private suspend fun runStart(request: RunRequest): StartFailure? {
+    private suspend fun runStart(request: RunRequest): Boolean {
         if (!isCurrent(request)) {
-            return StartFailure.SERVICE
+            return false
         }
-        val options = sharedState.vpnOptions ?: return StartFailure.SERVICE
+        val options = sharedState.vpnOptions ?: return false
         if (!prepareVpn(options)) {
             if (host.app() == null && isCurrent(request)) {
                 host.showToast(VPN_PERMISSION_MESSAGE)
             }
-            return StartFailure.VPN_PERMISSION
+            return false
         }
         return transitionLock.withLock {
             when {
-                !isCurrent(request) -> StartFailure.SERVICE
-                host.runtime?.vpn == options.enable -> null
+                !isCurrent(request) -> false
+                host.runtime?.vpn == options.enable -> true
                 else -> transitioning(RunState.STARTING) {
-                    StartFailure.SERVICE.takeUnless {
-                        host.startService(withLocalNetworkFallback(options)) && isCurrent(request)
-                    }
+                    host.startService(withLocalNetworkFallback(options)) && isCurrent(request)
                 }
             }
         }

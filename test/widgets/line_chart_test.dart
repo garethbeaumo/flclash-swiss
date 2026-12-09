@@ -1,6 +1,6 @@
-import 'package:flutter/widgets.dart';
+import 'package:fl_clash/ui/line_chart.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prism_ui/line_chart.dart';
+import 'package:material_ui/material_ui.dart';
 
 const _color = Color(0xFF3366FF);
 
@@ -60,9 +60,7 @@ void main() {
     );
     expect(
       tester.renderObject(_canvas),
-      paints
-        ..path(style: PaintingStyle.fill)
-        ..path(color: _color, style: PaintingStyle.stroke),
+      paints..path(color: _color, style: PaintingStyle.stroke),
     );
   });
 

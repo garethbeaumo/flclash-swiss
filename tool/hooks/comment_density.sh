@@ -17,10 +17,8 @@ is_checkable() {
     *) return 1 ;;
   esac
   case "$file" in
-    */build/* | */generated/* | */lib/l10n/* | */Clash.Meta/* | */.dart_tool/*) return 1 ;;
-    *.g.dart | *.freezed.dart | */frb_generated*.dart | */frb_generated.rs | */rust_api/lib/src/rust/api/*) return 1 ;;
-    */open_container.dart) return 1 ;;
-    */prism_ui/lib/hct/* | */prism_ui/lib/shapes/* | */prism_ui/lib/sliver_list/* | */qr_matrix.dart) return 1 ;;
+    */build/* | */generated/* | */l10n/intl/* | */l10n/l10n.dart | */Clash.Meta/* | */.dart_tool/*) return 1 ;;
+    *.g.dart | *.freezed.dart | */frb_generated*.dart | */frb_generated.rs | */open_container.dart) return 1 ;;
   esac
   return 0
 }
@@ -127,8 +125,8 @@ $findings
 Comments are welcome when they carry something the code cannot say. Trim the ones that
 restate what the code already does, narrate the change you just made, or annotate step by
 step - a block needing a comment per line needs better names or a smaller decomposition
-instead. Keep the few that record a non-obvious constraint, and prefer a test or an
-.agents/ entry when the fact belongs there. See the Comments section of .agents/rules.md.
+instead. Keep the few that record a non-obvious constraint, and prefer a test when the
+fact belongs there. See the Comments section of AGENTS.md.
 Set COMMENT_DENSITY_MAX to adjust this gate when a change genuinely warrants it.
 REPORT
 

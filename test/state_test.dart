@@ -1,10 +1,10 @@
 import 'package:fl_clash/common/constant.dart';
 import 'package:fl_clash/providers/providers.dart';
-import 'package:flutter/widgets.dart';
+import 'package:fl_clash/ui/color.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prism_ui/hct/hct.dart';
-import 'package:prism_ui/prism_ui.dart';
+import 'package:material_color_utilities/hct/hct.dart';
 
 void main() {
   test(
@@ -40,7 +40,7 @@ void main() {
         seedColor: lightSeed,
         brightness: Brightness.light,
         style: style,
-      ),
+      ).inked,
     );
     expect(
       container.read(genColorSchemeProvider(Brightness.dark)),
@@ -48,7 +48,7 @@ void main() {
         seedColor: darkSeed,
         brightness: Brightness.dark,
         style: style,
-      ),
+      ).inked,
     );
   });
 
@@ -92,7 +92,7 @@ void main() {
         seedColor: accent,
         brightness: Brightness.light,
         style: container.read(themeSettingProvider).colorStyle,
-      ),
+      ).inked,
     );
   });
 }

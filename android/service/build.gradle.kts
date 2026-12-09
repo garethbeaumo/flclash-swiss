@@ -20,7 +20,6 @@ android {
     sourceSets {
         // Unit tests live under android/tests/ instead of each module's src/test.
         getByName("test").java.setSrcDirs(listOf("../tests/service"))
-        getByName("test").kotlin.setSrcDirs(listOf("../tests/service"))
     }
 }
 

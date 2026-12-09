@@ -3,14 +3,14 @@ import 'dart:async';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/plugins/app.dart';
-import 'package:fl_clash/plugins/wifi_ssid.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:wifi_ssid/wifi_ssid.dart';
 
 class OnDemandView extends ConsumerStatefulWidget {
   const OnDemandView({super.key, this.isAndroid, this.isMacOS, this.isWindows});
@@ -154,11 +154,11 @@ class _OnDemandViewState extends ConsumerState<OnDemandView>
     required bool isEditing,
   }) {
     final position = ItemPosition.get(index, length);
-    return ReorderDragStartListener(
+    return ReorderableDelayedDragStartListener(
       key: ValueKey(ssid),
       index: index,
       child: Padding(
-        padding: context.listInsets.page(),
+        padding: const EdgeInsets.symmetric(horizontal: 16),
         child: ItemPositionProvider(
           position: position,
           child: SelectedDecorationListItem(
@@ -204,10 +204,10 @@ class _OnDemandViewState extends ConsumerState<OnDemandView>
     required VoidCallback onPressed,
   }) {
     final appLocalizations = context.appLocalizations;
-    return MinFilledButtonTheme(
+    return CommonMinFilledButtonTheme(
       child: ElasticButton(
         child: FilledButton(
-          style: ButtonStyle.from(
+          style: FilledButton.styleFrom(
             backgroundColor: authorized
                 ? null
                 : context.colorScheme.errorContainer,
@@ -271,7 +271,7 @@ class _OnDemandViewState extends ConsumerState<OnDemandView>
               onPressed: _handleRequestIgnoreBatteryOptimization,
             ),
           ),
-          if (isLoading) const ActivityIndicator(size: 24),
+          if (isLoading) const CommonCircleLoading(size: 24),
         ],
       ),
     );
@@ -301,9 +301,10 @@ class _OnDemandViewState extends ConsumerState<OnDemandView>
         if (_isAndroid) _buildBatteryOptimizationItem(),
         if (_needsLocationPermission) _buildLocationPermissionItem(),
       ],
-      footer: _needsLocationPermission
-          ? appLocalizations.locationPermissionDesc
-          : null,
+      footer: [
+        if (_isAndroid) appLocalizations.batteryOptimizationDesc,
+        if (_needsLocationPermission) appLocalizations.locationPermissionDesc,
+      ].join('\n'),
     );
   }
 
@@ -340,7 +341,7 @@ class _OnDemandViewState extends ConsumerState<OnDemandView>
   ) {
     if (excludeSSIDs.isEmpty) {
       return SliverPadding(
-        padding: context.listInsets.page().copyWith(top: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 16).copyWith(top: 12),
         sliver: SliverToBoxAdapter(
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 48),
@@ -361,7 +362,7 @@ class _OnDemandViewState extends ConsumerState<OnDemandView>
     );
     return SliverPadding(
       padding: const EdgeInsets.only(top: 12),
-      sliver: SliverPrismReorderableList(
+      sliver: SliverReorderableList(
         itemBuilder: (_, index) => itemAt(index),
         proxyDecorator: (child, index, animation) =>
             commonProxyDecorator(itemAt(index), index, animation),
@@ -375,28 +376,27 @@ class _OnDemandViewState extends ConsumerState<OnDemandView>
   Widget build(BuildContext context) {
     final excludeSSIDs = ref.watch(excludeSSIDsProvider);
     final selectedItems = ref.watch(itemsProvider(key));
-    return Scaffold(
+    return CommonScaffold(
       body: CustomScrollView(
         slivers: [
           SliverPadding(
-            padding: context.listInsets.page().copyWith(
-              top: context.sectionsTopPadding,
-            ),
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16,
+            ).copyWith(top: context.sectionsTopPadding),
             sliver: SliverToBoxAdapter(child: _buildPrerequisites()),
           ),
           SliverPadding(
-            padding: context.listInsets.page(),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             sliver: SliverToBoxAdapter(child: _buildExcludeSsidsHeader()),
           ),
           _buildExcludeSsidsList(excludeSSIDs, selectedItems),
           SliverPadding(
-            padding: context.listInsets.page().copyWith(
-              bottom: 16 + context.bottomInset,
-            ),
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16,
+            ).copyWith(bottom: 16 + context.bottomInset),
             sliver: SliverToBoxAdapter(
               child: ListFooter(
                 text: context.appLocalizations.excludeSsidsDesc,
-                last: true,
               ),
             ),
           ),

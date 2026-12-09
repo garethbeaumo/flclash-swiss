@@ -1,33 +1,31 @@
 import 'dart:io';
 
-import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 const _roots = ['lib', 'test', 'tool', 'plugins'];
 
 const _forbiddenImports = <String, String>{
-  'package:material_ui/':
-      'widgets come from package:flutter/widgets.dart and components from '
-      'prism_ui',
   'package:cupertino_ui/':
-      'widgets come from package:flutter/widgets.dart and components from '
-      'prism_ui',
+      'the app is Material only; take widgets-layer types from '
+      'package:flutter/widgets.dart instead',
   'package:flutter/material.dart':
-      'widgets come from package:flutter/widgets.dart and components from '
-      'prism_ui',
+      'Material comes from package:material_ui/material_ui.dart',
   'package:flutter/cupertino.dart':
-      'widgets come from package:flutter/widgets.dart and components from '
-      'prism_ui',
+      'the app is Material only; take widgets-layer types from '
+      'package:flutter/widgets.dart instead',
 };
+
+const _generatedL10n = ['lib/l10n/l10n.dart', 'lib/l10n/intl/'];
 
 bool _isGenerated(String path) {
   return path.contains('/generated/') ||
       path.endsWith('.g.dart') ||
-      path.endsWith('.freezed.dart');
+      path.endsWith('.freezed.dart') ||
+      _generatedL10n.any(path.startsWith);
 }
 
 void main() {
-  test('the project imports no design library', () {
+  test('material_ui is the only design library the project imports', () {
     final offenders = <String>[];
 
     for (final root in _roots) {
@@ -39,7 +37,7 @@ void main() {
         if (entity is! File || !entity.path.endsWith('.dart')) {
           continue;
         }
-        final relative = p.relative(entity.path);
+        final relative = entity.uri.path;
         if (_isGenerated(relative)) {
           continue;
         }

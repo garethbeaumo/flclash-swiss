@@ -21,9 +21,9 @@ import (
 // back replaces every other section.
 var profileBaseSections = []string{"proxies", "proxy-groups", "sub-rules"}
 
-func handleGetProfileBase(params PathParams) (*ProfileBase, error) {
+func handleGetProfileBase(path string) (*ProfileBase, error) {
 	defer scheduleLoadMemoryRelease()
-	buf, err := os.ReadFile(params.Path)
+	buf, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -49,9 +49,9 @@ func handleGetProfileBase(params PathParams) (*ProfileBase, error) {
 	return base, nil
 }
 
-func handleGetProfileOutbounds(params PathParams) (*ProfileOutbounds, error) {
+func handleGetProfileOutbounds(path string) (*ProfileOutbounds, error) {
 	defer scheduleLoadMemoryRelease()
-	buf, err := os.ReadFile(params.Path)
+	buf, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}

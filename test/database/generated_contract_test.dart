@@ -15,10 +15,9 @@ void main() {
       url: 'https://example.com/profile.yaml',
       ageSecretKey: 'AGE-SECRET-KEY-1',
       lastUpdateDate: date,
-      extendType: 'script',
+      extendType: ExtendType.script,
       scriptId: 2,
       matchTarget: 'Proxy',
-      exitTargets: const {'MATCH': 'Proxy'},
       autoUpdateDurationMillis: 3600000,
       subscriptionInfo: const SubscriptionInfo(
         upload: 1,
@@ -35,8 +34,8 @@ void main() {
       ),
     );
 
-    expect(profile.toColumns(true), hasLength(18));
-    expect(profile.toCompanion(true).toColumns(true), hasLength(18));
+    expect(profile.toColumns(true), hasLength(17));
+    expect(profile.toCompanion(true).toColumns(true), hasLength(17));
     expect(RawProfile.fromJson(profile.toJson()).toJson(), profile.toJson());
     expect(profile.copyWith(label: 'Next').label, 'Next');
     expect(
@@ -60,21 +59,21 @@ void main() {
       type: ProfileType.custom,
       label: 'Empty',
       url: '',
-      extendType: 'standard',
+      extendType: ExtendType.standard,
       autoUpdateDurationMillis: 0,
       autoUpdate: false,
       selectedMap: {},
       unfoldSet: {},
     );
     expect(emptyProfile.toColumns(true), hasLength(9));
-    expect(emptyProfile.toColumns(false), hasLength(18));
+    expect(emptyProfile.toColumns(false), hasLength(17));
     expect(emptyProfile.toCompanion(true).toColumns(true), hasLength(9));
 
     final insertedProfile = ProfilesCompanion.insert(
       type: ProfileType.file,
       label: 'Inserted',
       url: 'url',
-      extendType: 'script',
+      extendType: ExtendType.script,
       autoUpdateDurationMillis: 60,
       autoUpdate: true,
       selectedMap: const {},
@@ -155,11 +154,10 @@ void main() {
       noResolve: true,
       src: true,
       order: 'a0',
-      customExit: true,
     );
 
-    expect(rule.toColumns(true), hasLength(11));
-    expect(rule.toCompanion(true).toColumns(true), hasLength(11));
+    expect(rule.toColumns(true), hasLength(10));
+    expect(rule.toCompanion(true).toColumns(true), hasLength(10));
     expect(RawRule.fromJson(rule.toJson()), rule);
     expect(rule.copyWith(content: const Value(null)).content, null);
     expect(
@@ -181,10 +179,9 @@ void main() {
       ruleAction: RuleAction.MATCH,
       noResolve: false,
       src: false,
-      customExit: false,
     );
-    expect(emptyRule.toColumns(true), hasLength(5));
-    expect(emptyRule.toColumns(false), hasLength(11));
+    expect(emptyRule.toColumns(true), hasLength(4));
+    expect(emptyRule.toColumns(false), hasLength(10));
 
     final ruleCompanion =
         RulesCompanion.insert(ruleAction: RuleAction.DOMAIN_SUFFIX).copyWith(

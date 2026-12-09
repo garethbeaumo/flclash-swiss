@@ -1,6 +1,5 @@
 export 'app_localizations.dart';
 export 'app_ports.dart';
-export 'app_update.dart';
 export 'backup.dart';
 export 'changelog.dart';
 export 'cidr.dart';
@@ -41,6 +40,7 @@ export 'print.dart';
 export 'protocol.dart';
 export 'provider_reader.dart';
 export 'proxy.dart';
+export 'region_names.dart';
 export 'request.dart';
 export 'search.dart';
 export 'snowflake.dart';

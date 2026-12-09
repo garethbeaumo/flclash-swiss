@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -34,6 +35,25 @@ var (
 	errNotInitialized   = errors.New("not initialized")
 )
 
+func defaultSetupParams() *SetupParams {
+	return &SetupParams{
+		TestURL:     defaultTestURL,
+		SelectedMap: map[string]string{},
+	}
+}
+
+// A missing test-url means the built-in probe, while an empty one keeps the
+// URL already in force, so the defaults have to be in place before the decode.
+func (params *SetupParams) UnmarshalJSON(data []byte) error {
+	type wire SetupParams
+	decoded := wire(*defaultSetupParams())
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*params = SetupParams(decoded)
+	return nil
+}
+
 var setupConfig = applyConfig
 
 func handleSetupConfig(params *SetupParams) error {
@@ -43,11 +63,7 @@ func handleSetupConfig(params *SetupParams) error {
 	return setupConfig(params)
 }
 
-func handleReadConfig(params PathParams) (*config.RawConfig, error) {
-	return readRawConfig(params.Path)
-}
-
-func readRawConfig(path string) (*config.RawConfig, error) {
+func handleGetConfig(path string) (*config.RawConfig, error) {
 	defer scheduleLoadMemoryRelease()
 	buf, err := os.ReadFile(path)
 	if err != nil {
@@ -56,9 +72,8 @@ func readRawConfig(path string) (*config.RawConfig, error) {
 	return unmarshalRawConfig(buf)
 }
 
-func handleGetProxyDefinition(params NameParams) (map[string]any, error) {
-	name := params.Name
-	raw, err := readRawConfig(runningConfigPath())
+func handleGetProxyDefinition(name string) (map[string]any, error) {
+	raw, err := handleGetConfig(runningConfigPath())
 	if err != nil {
 		return nil, err
 	}
@@ -80,12 +95,9 @@ func handleGetProxyDefinition(params NameParams) (map[string]any, error) {
 	return nil, nil
 }
 
-func handleValidateConfig(params PathParams) *string {
-	if _, err := readRawConfig(params.Path); err != nil {
-		message := err.Error()
-		return &message
-	}
-	return nil
+func handleValidateConfig(path string) error {
+	_, err := handleGetConfig(path)
+	return err
 }
 
 func handleDecryptConfig(params DecryptConfigParams) (string, error) {
@@ -141,7 +153,8 @@ func applyConfig(params *SetupParams) error {
 	configMu.Lock()
 	defer configMu.Unlock()
 
-	applyOptions(params.Options)
+	setTestURL(params.TestURL)
+	skipCertVerify.Store(params.SkipCertVerify)
 	cfg, err := loadSetupConfig(params)
 	if err != nil {
 		// The fallback is what keeps the listeners serving while the host
@@ -162,19 +175,12 @@ func applyConfig(params *SetupParams) error {
 
 	currentConfig = cfg
 	hub.ApplyConfig(cfg)
-	currentRuleTable.observe()
 	patchSelectGroup(params.SelectedMap)
-	updateListeners(cfg)
-	// After the listeners: a probe sent while the TUN is rebuilt carries the
-	// older epoch, and its failure goes with it.
 	bumpRouteEpoch()
+	updateListeners(cfg)
 	reconcileGeoUpdater()
 	scheduleLoadMemoryRelease()
-	if err != nil {
-		// The host tells this apart from a call that failed: the default config runs.
-		return &MethodError{Code: "config_rejected", Message: err.Error()}
-	}
-	return nil
+	return err
 }
 
 func updateConfig(params *UpdateParams) error {
@@ -231,8 +237,8 @@ func updateConfig(params *UpdateParams) error {
 	if params.Authentication != nil {
 		applyAuthentication(currentConfig, *params.Authentication)
 	}
-	if params.Options != nil {
-		applyOptions(*params.Options)
+	if params.SkipCertVerify != nil {
+		skipCertVerify.Store(*params.SkipCertVerify)
 	}
 
 	updateListeners(currentConfig)
@@ -244,12 +250,6 @@ func updateConfig(params *UpdateParams) error {
 		changeRoute(routeChange)
 	}
 	return nil
-}
-
-func applyOptions(options CoreOptions) {
-	setTestURL(options.TestURL)
-	provider.SetDefaultTestTimeout(timeoutFromMillis(options.DelayTestTimeout, 0))
-	skipCertVerify.Store(options.SkipCertVerify)
 }
 
 func patchTun(target *LC.Tun, params *tunSchema) {

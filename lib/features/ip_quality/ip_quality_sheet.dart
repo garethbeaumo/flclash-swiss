@@ -6,14 +6,19 @@ import 'package:fl_clash/providers/ip_quality.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'ip_quality_text.dart';
 import 'labels.dart';
 
 Future<void> showIpQualitySheet(BuildContext context, {required String ip}) {
-  return showNestedSheet<void>(
-    context,
+  if (isSheetPage(context)) {
+    return Navigator.of(
+      context,
+    ).push(PagedSheetRoute(builder: (_) => _IpQualitySheet(ip: ip)));
+  }
+  return showSheet<void>(
+    context: context,
     builder: (_) => _IpQualitySheet(ip: ip),
   );
 }
@@ -29,7 +34,7 @@ class _IpQualitySheet extends ConsumerWidget {
     final isLoading = ref.watch(
       ipQualityProvider(ip).select((result) => result.isLoading),
     );
-    return Scaffold(
+    return CommonScaffold(
       title: localizations.outboundIp,
       actions: [
         AppBarActionButton(
@@ -41,10 +46,7 @@ class _IpQualitySheet extends ConsumerWidget {
           ),
         ),
       ],
-      body: ListTextScope(
-        scale: ListTextScale.compact,
-        child: _IpQualityDetail(ip: ip),
-      ),
+      body: _IpQualityDetail(ip: ip),
     );
   }
 }
@@ -63,13 +65,16 @@ class _HideIpItem extends ConsumerWidget {
     return DecorationListItem(
       title: Text(context.appLocalizations.hideIp),
       onPressed: () => update(!hideIp),
-      trailing: Switch(value: hideIp, onChanged: update),
+      trailing: CommonSwitch(value: hideIp, onChanged: update),
     );
   }
 }
 
 class _IpQualityDetail extends ConsumerWidget {
   const _IpQualityDetail({required this.ip});
+
+  /// The optical edge of the xl-radius cards, as in the memory sheet.
+  static const _tipInset = 5.0;
 
   final String ip;
 
@@ -82,18 +87,18 @@ class _IpQualityDetail extends ConsumerWidget {
     final failed = quality == null && !result.isLoading;
     return ListView(
       shrinkWrap: true,
-      padding: context.listInsets.page().copyWith(
+      padding: const EdgeInsets.symmetric(horizontal: 16).copyWith(
         bottom: 20 + context.bottomInset,
         top: context.contentTopPadding,
       ),
       children: [
         Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: context.listInsets.leading,
-          ).copyWith(top: infoSectionContentGap),
+          padding: const EdgeInsets.fromLTRB(_tipInset, 8, _tipInset, 0),
           child: Text(
             localizations.detectionTip,
-            style: context.listCaptionStyle,
+            style: AppTextStyle.body
+                .of(context)
+                .copyWith(color: context.colorScheme.onSurfaceVariant),
           ),
         ),
         generateSection(

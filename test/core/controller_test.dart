@@ -5,7 +5,6 @@ import 'package:fl_clash/common/exception.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/desktop/model.dart';
 import 'package:fl_clash/core/interface.dart';
-import 'package:fl_clash/core/method.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:mocktail/mocktail.dart';
@@ -18,14 +17,9 @@ void main() {
   late CoreController controller;
 
   setUpAll(() {
+    registerFallbackValue(Duration.zero);
     registerFallbackValue(
-      const TestDelayParams(proxyName: 'P', testUrl: 'U', timeout: 0),
-    );
-    registerFallbackValue(
-      const SetupParams(
-        selectedMap: {},
-        options: CoreOptions(testUrl: 'http://x.com'),
-      ),
+      const SetupParams(selectedMap: {}, testUrl: 'http://x.com'),
     );
     registerFallbackValue(const InitParams(homeDir: '.', version: 1));
     registerFallbackValue(
@@ -33,14 +27,13 @@ void main() {
         tun: Tun(),
         mixedPort: 7890,
         allowLan: true,
-        findProcessMode: FindProcessMode.strict,
+        findProcessMode: FindProcessMode.off,
         mode: Mode.rule,
         logLevel: LogLevel.info,
         ipv6: false,
         tcpConcurrent: false,
         externalController: ExternalControllerStatus.close,
         unifiedDelay: false,
-        options: CoreOptions(testUrl: 'http://x.com'),
       ),
     );
     registerFallbackValue(
@@ -99,7 +92,7 @@ void main() {
     });
 
     test('crash delegates to interface', () async {
-      when(() => mock.crash()).thenAnswer((_) async {});
+      when(() => mock.crash()).thenAnswer((_) async => true);
 
       await controller.crash();
 
@@ -109,9 +102,9 @@ void main() {
 
   group('config methods', () {
     test('validateConfig delegates to interface', () async {
-      when(() => mock.validateConfig('/path')).thenAnswer((_) async => 'bad');
+      when(() => mock.validateConfig('/path')).thenAnswer((_) async => 'ok');
       final result = await controller.validateConfig('/path');
-      expect(result, 'bad');
+      expect(result, 'ok');
       verify(() => mock.validateConfig('/path')).called(1);
     });
 
@@ -122,7 +115,7 @@ void main() {
       setUp(() {
         dir = Directory.systemTemp.createTempSync('validate_profile_test');
         path = '${dir.path}/profile.yaml';
-        when(() => mock.validateConfig(path)).thenAnswer((_) async => null);
+        when(() => mock.validateConfig(path)).thenAnswer((_) async => '');
       });
 
       tearDown(() => dir.deleteSync(recursive: true));
@@ -135,10 +128,7 @@ void main() {
           () => mock.decryptConfig(path, 'AGE-SECRET-KEY-1A'),
         ).thenAnswer((_) async => 'proxies: []');
 
-        expect(
-          await controller.validateProfile(path, 'AGE-SECRET-KEY-1A'),
-          isNull,
-        );
+        expect(await controller.validateProfile(path, 'AGE-SECRET-KEY-1A'), '');
         expect(File(path).readAsStringSync(), 'proxies: []');
       });
 
@@ -157,10 +147,7 @@ void main() {
       test('leaves a plain config as it is', () async {
         File(path).writeAsStringSync('proxies: []');
 
-        expect(
-          await controller.validateProfile(path, 'AGE-SECRET-KEY-1A'),
-          isNull,
-        );
+        expect(await controller.validateProfile(path, 'AGE-SECRET-KEY-1A'), '');
         verifyNever(() => mock.decryptConfig(any(), any()));
         expect(File(path).readAsStringSync(), 'proxies: []');
       });
@@ -171,30 +158,26 @@ void main() {
         tun: Tun(enable: false),
         mixedPort: 7890,
         allowLan: true,
-        findProcessMode: FindProcessMode.strict,
+        findProcessMode: FindProcessMode.off,
         mode: Mode.rule,
         logLevel: LogLevel.info,
         ipv6: false,
         tcpConcurrent: false,
         externalController: ExternalControllerStatus.close,
         unifiedDelay: false,
-        options: CoreOptions(testUrl: 'http://x.com'),
       );
-      when(() => mock.updateConfig(params)).thenAnswer((_) async {});
-      await controller.updateConfig(params);
-      verify(() => mock.updateConfig(params)).called(1);
+      when(() => mock.updateConfig(params)).thenAnswer((_) async => 'ok');
+      final result = await controller.updateConfig(params);
+      expect(result, 'ok');
     });
 
     test('setupConfig waits for asynchronous preload', () async {
-      const params = SetupParams(
-        selectedMap: {},
-        options: CoreOptions(testUrl: 'http://x.com'),
-      );
+      const params = SetupParams(selectedMap: {}, testUrl: 'http://x.com');
       final preloadCompleter = Completer<void>();
       final events = <String>[];
       when(() => mock.setupConfig(params)).thenAnswer((_) {
         events.add('setup');
-        return Future.value();
+        return Future.value('ok');
       });
 
       final setupFuture = controller.setupConfig(
@@ -212,8 +195,7 @@ void main() {
       expect(completed, isFalse);
 
       preloadCompleter.complete();
-      await setupFuture;
-      expect(completed, isTrue);
+      expect(await setupFuture, 'ok');
     });
   });
 
@@ -244,8 +226,31 @@ void main() {
   });
 
   group('connection methods', () {
+    test('getConnections delegates structured connections', () async {
+      final connection = TrackerInfo.fromJson({
+        'id': '1',
+        'metadata': {'network': 'tcp'},
+        'upload': 0,
+        'download': 0,
+        'start': '2024-01-01',
+        'chains': ['Proxy'],
+        'rule': 'DIRECT',
+        'rulePayload': '',
+      });
+      when(() => mock.getConnections()).thenAnswer((_) async => [connection]);
+      final result = await controller.getConnections();
+      expect(result.length, 1);
+      expect(result.first.id, '1');
+    });
+
+    test('getConnections handles empty connections', () async {
+      when(() => mock.getConnections()).thenAnswer((_) async => []);
+      final result = await controller.getConnections();
+      expect(result, isEmpty);
+    });
+
     test('closeConnection delegates', () async {
-      when(() => mock.closeConnection('id1')).thenAnswer((_) async {});
+      when(() => mock.closeConnection('id1')).thenAnswer((_) async => true);
       await controller.closeConnection('id1');
       verify(() => mock.closeConnection('id1')).called(1);
     });
@@ -305,58 +310,52 @@ void main() {
         () => mock.getMemoryStats(),
       ).thenAnswer((_) async => const CoreMemoryStats(rss: 2048));
       final result = await controller.getMemoryStats();
-      expect(result.rss, 2048);
+      expect(result?.rss, 2048);
     });
   });
 
   group('misc methods', () {
-    test('testDelay delegates structured delay', () async {
-      when(() => mock.testDelay(any())).thenAnswer(
+    test('getDelay delegates structured delay', () async {
+      when(() => mock.asyncTestDelay(any(), any(), any())).thenAnswer(
         (_) async => const Delay(name: 'P1', value: 100, url: 'test.com'),
       );
-      final result = await controller.testDelay(
-        const TestDelayParams(
-          proxyName: 'P1',
-          testUrl: 'test.com',
-          timeout: 1000,
-        ),
+      final result = await controller.getDelay(
+        'test.com',
+        'P1',
+        const Duration(seconds: 1),
       );
-      expect(result.name, 'P1');
-      expect(result.value, 100);
+      expect(result?.name, 'P1');
+      expect(result?.value, 100);
     });
 
-    test('listener commands delegate', () async {
-      when(() => mock.startListener()).thenAnswer((_) async {});
-      when(() => mock.stopListener()).thenAnswer((_) async {});
-      await controller.startListener();
-      await controller.stopListener();
-      verify(() => mock.startListener()).called(1);
-      verify(() => mock.stopListener()).called(1);
+    test('startListener delegates', () async {
+      when(() => mock.startListener()).thenAnswer((_) async => true);
+      final result = await controller.startListener();
+      expect(result, true);
     });
 
-    test('updateGeoData surfaces what the Core refuses', () async {
-      when(() => mock.updateGeoData('MMDB')).thenAnswer(
-        (_) async => throw const CoreMethodException(
-          code: 'core_error',
-          message: 'busy',
-        ),
-      );
-      await expectLater(
-        controller.updateGeoData('MMDB'),
-        throwsA(isA<CoreMethodException>()),
-      );
+    test('stopListener delegates', () async {
+      when(() => mock.stopListener()).thenAnswer((_) async => false);
+      final result = await controller.stopListener();
+      expect(result, false);
     });
 
-    test('forceGc delegates', () async {
-      when(() => mock.forceGc()).thenAnswer((_) async {});
-      await controller.forceGc();
+    test('updateGeoData delegates', () async {
+      when(() => mock.updateGeoData('MMDB')).thenAnswer((_) async => 'ok');
+      final result = await controller.updateGeoData('MMDB');
+      expect(result, 'ok');
+    });
+
+    test('requestGc delegates to forceGc', () async {
+      when(() => mock.forceGc()).thenAnswer((_) async => true);
+      await controller.requestGc();
       verify(() => mock.forceGc()).called(1);
     });
 
     test('clearEffect delegates', () async {
-      when(() => mock.clearEffect(42)).thenAnswer((_) async {});
-      await controller.clearEffect(42);
-      verify(() => mock.clearEffect(42)).called(1);
+      when(() => mock.clearEffect(42)).thenAnswer((_) async => 'ok');
+      final result = await controller.clearEffect(42);
+      expect(result, 'ok');
     });
   });
 }

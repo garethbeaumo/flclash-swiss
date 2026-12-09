@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/service_probe.dart';
+import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/features.dart';
 import 'package:fl_clash/features/ip_quality/labels.dart';
@@ -10,28 +11,57 @@ import 'package:fl_clash/providers/ip_quality.dart';
 import 'package:fl_clash/providers/outbound_ip.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/routed_probe.dart';
+import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/dashboard/layout.dart';
+import 'package:fl_clash/views/dashboard/probe_start_hold.dart';
 import 'package:fl_clash/views/dashboard/style.dart';
+import 'package:fl_clash/views/dashboard/widgets/core_status_button.dart';
+import 'package:fl_clash/views/dashboard/widgets/profile_detail.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:prism_ui/shapes/shapes.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'card.dart';
-import 'package:prism_ui/prism_ui.dart';
-
-const _builtinOutbounds = {'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS'};
-
-bool isBuiltinOutbound(String name) => _builtinOutbounds.contains(name);
+import 'profiles.dart';
 
 const _ipMask = '*****';
 
-const _decorationGrowth = 0.12;
+enum DashboardRunState {
+  running,
+  suspended,
+  stopped,
+  connecting,
+  coreFailed,
+  noProfile,
+}
 
-const _decorationTurn = 2 * math.pi / 12;
+/// What the dashboard shows the proxy doing. A desktop Core runs apart from
+/// the app, so its start and its failure come before whether the proxy runs.
+DashboardRunState watchRunState(WidgetRef ref) {
+  if (!ref.watch(profilesProvider.select((state) => state.isNotEmpty))) {
+    return DashboardRunState.noProfile;
+  }
+  if (coreLib == null) {
+    switch (ref.watch(coreStatusProvider)) {
+      case CoreStatus.connecting:
+        return DashboardRunState.connecting;
+      case CoreStatus.disconnected:
+        return DashboardRunState.coreFailed;
+      case CoreStatus.connected:
+        break;
+    }
+  }
+  final isStart = ref.watch(isStartProvider);
+  if (isStart && ref.watch(suspendProvider)) {
+    return DashboardRunState.suspended;
+  }
+  return isStart ? DashboardRunState.running : DashboardRunState.stopped;
+}
 
-/// The address the proxied traffic leaves by, next to the start button.
+/// Where proxied traffic leaves: the region set large over the route to it
+/// and the facts of its address, with the start square beside them on
+/// desktop. A phone keeps its start square at the foot of the page instead.
 class CurrentOutboundCard extends ConsumerStatefulWidget {
   const CurrentOutboundCard({super.key});
 
@@ -40,7 +70,8 @@ class CurrentOutboundCard extends ConsumerStatefulWidget {
       _CurrentOutboundCardState();
 }
 
-class _CurrentOutboundCardState extends ConsumerState<CurrentOutboundCard> {
+class _CurrentOutboundCardState extends ConsumerState<CurrentOutboundCard>
+    with ProbeStartHold<CurrentOutboundCard> {
   late final OutboundIpProbe _probe;
 
   @override
@@ -65,790 +96,551 @@ class _CurrentOutboundCardState extends ConsumerState<CurrentOutboundCard> {
   @override
   Widget build(BuildContext context) {
     final density = DashboardDensityScope.of(context);
-    final hasProfile = ref.watch(
-      profilesProvider.select((state) => state.isNotEmpty),
-    );
-    final isStart = ref.watch(isStartProvider);
-    final suspended = isStart && ref.watch(suspendProvider);
-    final rootAccess =
-        rsFeature && (ref.watch(rootAccessProvider).value ?? false);
+    final grid = DashboardDensityScope.gridOf(context);
+    final runState = watchRunState(ref);
+    final active =
+        runState == DashboardRunState.running ||
+        runState == DashboardRunState.suspended;
     final entry = ref.watch(
       outboundIpProbeProvider.select((state) => state.entryOf(routedOutbound)),
     );
-    final ipInfo = entry.value;
-    final phase = entry.phase;
-    final failed = phase == ProbePhase.failed && ipInfo == null;
+    final ipInfo = active ? entry.value : null;
+    final failed =
+        active && shownPhase(entry) == ProbePhase.failed && ipInfo == null;
     final qualityState = ipInfo == null
         ? null
         : ref.watch(ipQualityProvider(ipInfo.ip));
     final quality = qualityState?.value;
     final qualityLoading =
         qualityState != null && quality == null && qualityState.isLoading;
-    final loading = ipInfo == null ? !failed : qualityLoading;
-    final metrics = _OutboundMetrics.of(density);
+    final group = ref.watch(
+      visibleGroupsStateProvider.select(
+        (state) => state.value.firstOrNull?.name,
+      ),
+    );
+    final node = group == null
+        ? null
+        : ref.watch(selectedProxyNameProvider(group));
     final appLocalizations = context.appLocalizations;
     final colorScheme = context.colorScheme;
-    final colors = DashboardColors.of(context);
-    final (chipLabel, chipTone) = suspended
-        ? (appLocalizations.suspended, DashboardChipTone.warn)
-        : isStart
-        ? (appLocalizations.running, DashboardChipTone.ok)
-        : (appLocalizations.notRunning, DashboardChipTone.idle);
-    return TweenAnimationBuilder<double>(
-      tween: Tween(end: rootAccess ? 1 : 0),
-      duration: context.motionDuration(commonDuration),
-      builder: (context, root, child) => DashboardCard(
-        padding: EdgeInsets.zero,
-        semanticLabel: rootAccess
-            ? '${appLocalizations.status} ${appLocalizations.root}'
-            : appLocalizations.status,
-        side: root == 0
-            ? BorderSide.none
-            : BorderSide(
-                color: context.colorScheme.primary.withValues(alpha: root),
-                width: 1.5,
-              ),
-        child: child!,
+    final mute = colorScheme.onSurfaceVariant;
+    final (String? headline, Color headColor) = switch (runState) {
+      DashboardRunState.running || DashboardRunState.suspended => (
+        ipInfo != null
+            ? regionNameOf(
+                ipInfo.countryCode,
+                Localizations.maybeLocaleOf(context),
+              )
+            : failed
+            ? appLocalizations.serviceFailed
+            : null,
+        runState == DashboardRunState.suspended || failed
+            ? mute
+            : colorScheme.onSurface,
       ),
-      child: Stack(
+      DashboardRunState.stopped => (appLocalizations.notConnected, mute),
+      DashboardRunState.connecting => (appLocalizations.connecting, mute),
+      DashboardRunState.coreFailed => (
+        appLocalizations.coreFailed,
+        DashboardColors.of(context).stop,
+      ),
+      DashboardRunState.noProfile => (appLocalizations.noProfileTitle, mute),
+    };
+    final Widget sub = switch (runState) {
+      DashboardRunState.running when failed => DashboardLink(
+        label: appLocalizations.retry,
+        onTap: () => _refresh(null),
+      ),
+      DashboardRunState.running when group != null && node != null =>
+        _RouteLine(group: group, node: node),
+      DashboardRunState.running => const SizedBox.shrink(),
+      DashboardRunState.suspended => _SubText(appLocalizations.networkPaused),
+      DashboardRunState.stopped => _SubText(
+        appLocalizations.trafficDirect,
+        color: mute,
+      ),
+      DashboardRunState.connecting => _SubText(
+        appLocalizations.startingCore,
+        color: mute,
+      ),
+      DashboardRunState.coreFailed => _SubText(
+        ref.watch(coreErrorMessageProvider) ?? appLocalizations.coreFailedDesc,
+        maxLines: null,
+      ),
+      DashboardRunState.noProfile => Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 16,
         children: [
-          Positioned.fill(
-            child: ClipPath(
-              clipper: ShapeBorderClipper(
-                shape: AppShape.all(dashboardCardRadius(density)),
-                textDirection: Directionality.of(context),
-              ),
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  PositionedDirectional(
-                    end: metrics.decorationEnd,
-                    top: metrics.decorationTop,
-                    child: TweenAnimationBuilder<double>(
-                      tween: Tween(end: isStart ? 1 : 0),
-                      duration: context.motionDuration(_morphDuration),
-                      curve: Curves.easeOutBack,
-                      builder: (_, progress, _) => Transform.rotate(
-                        angle: _decorationTurn * progress,
-                        child: Transform.scale(
-                          scale: 1 + _decorationGrowth * progress,
-                          child: ShapeBadge(
-                            shape: MaterialShapes.cookie12Sided,
-                            color: Color.lerp(
-                              colors.tone,
-                              Color.alphaBlend(
-                                colorScheme.primary.withValues(alpha: 0.1),
-                                colors.card,
-                              ),
-                              progress.clamp(0, 1),
-                            )!,
-                            size: metrics.decorationSize,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          Padding(
-            padding: metrics.padding,
-            child: Row(
-              spacing: metrics.gap,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      DashboardCardHeader(
-                        glyph: AppGlyphs.status,
-                        title: appLocalizations.status,
-                        leading: [
-                          DashboardChip(
-                            label: chipLabel,
-                            tone: chipTone,
-                            dot: isStart,
-                          ),
-                        ],
-                      ),
-                      SizedBox(height: metrics.ipTop),
-                      _ExitRow(
-                        info: ipInfo,
-                        failed: failed,
-                        loading: loading,
-                        checking: phase == ProbePhase.probing || qualityLoading,
-                        onRefresh: () => _refresh(ipInfo?.ip),
-                        quality: quality,
-                        active: isStart,
-                        metrics: metrics,
-                        large: !density.isDesktop,
-                      ),
-                      if (density.isDesktop)
-                        const Spacer()
-                      else
-                        const SizedBox(height: 16),
-                      _Cells(
-                        quality: quality,
-                        loading: loading,
-                        active: isStart && !suspended,
-                        gap: metrics.cellGap,
-                      ),
-                    ],
-                  ),
-                ),
-                SizedBox(
-                  width: metrics.buttonSlot,
-                  child: Center(
-                    child: _StartToggle(
-                      size: metrics.buttonSize,
-                      enabled: hasProfile,
-                      running: isStart,
-                      suspended: suspended,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+          _SubText(appLocalizations.noProfileDesc),
+          DashboardLink(
+            label: appLocalizations.addProfile,
+            onTap: () => showProfilesSheet(context),
           ),
         ],
       ),
-    );
-  }
-}
-
-class _OutboundMetrics {
-  const _OutboundMetrics({
-    required this.padding,
-    required this.gap,
-    required this.ipTop,
-    required this.cellGap,
-    required this.badgeSize,
-    required this.ip,
-    required this.buttonSize,
-    required this.buttonSlot,
-    required this.decorationSize,
-    required this.decorationEnd,
-    required this.decorationTop,
-  });
-
-  factory _OutboundMetrics.of(DashboardDensity density) => switch (density) {
-    DashboardDensity.standard => _OutboundMetrics(
-      padding: dashboardCardPadding(density),
-      gap: 16,
-      ipTop: 10,
-      cellGap: 28,
-      badgeSize: 48,
-      ip: AppTextStyle.title1,
-      buttonSize: 104,
-      buttonSlot: 120,
-      decorationSize: 290,
-      decorationEnd: -64,
-      decorationTop: -87,
-    ),
-    DashboardDensity.compact => _OutboundMetrics(
-      padding: dashboardCardPadding(density),
-      gap: 16,
-      ipTop: 8,
-      cellGap: 22,
-      badgeSize: 40,
-      ip: AppTextStyle.title2,
-      buttonSize: 84,
-      buttonSlot: 100,
-      decorationSize: 250,
-      decorationEnd: -64,
-      decorationTop: -75,
-    ),
-    DashboardDensity.mobile => const _OutboundMetrics(
-      padding: EdgeInsetsDirectional.fromSTEB(20, 18, 16, 18),
-      gap: 10,
-      ipTop: 12,
-      cellGap: 24,
-      badgeSize: 48,
-      ip: AppTextStyle.title2,
-      buttonSize: 88,
-      buttonSlot: 88,
-      decorationSize: 240,
-      decorationEnd: -60,
-      decorationTop: -66,
-    ),
-  };
-
-  final EdgeInsetsGeometry padding;
-  final double gap;
-  final double ipTop;
-  final double cellGap;
-  final double badgeSize;
-  final AppTextStyle ip;
-  final double buttonSize;
-  final double buttonSlot;
-  final double decorationSize;
-  final double decorationEnd;
-  final double decorationTop;
-}
-
-class _ExitRow extends StatelessWidget {
-  const _ExitRow({
-    required this.info,
-    required this.failed,
-    required this.loading,
-    required this.checking,
-    required this.onRefresh,
-    required this.quality,
-    required this.active,
-    required this.metrics,
-    required this.large,
-  });
-
-  final IpInfo? info;
-  final bool failed;
-  final bool loading;
-  final bool checking;
-  final VoidCallback onRefresh;
-  final IpQuality? quality;
-  final bool active;
-  final _OutboundMetrics metrics;
-  final bool large;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = context.colorScheme;
-    final style = DashboardText.figure(
-      context,
-      metrics.ip,
-      color: active ? colorScheme.onSurface : colorScheme.onSurfaceVariant,
-    ).copyWith(letterSpacing: 0);
-    final info = this.info;
-    final appLocalizations = context.appLocalizations;
-    final Widget ip = info != null
-        ? Tooltip(
-            message: appLocalizations.details(appLocalizations.outboundIp),
-            child: FocusRing(
-              shape: AppShape.xs,
-              standsOff: true,
-              child: PressRegion(
-                onTap: () => showIpQualitySheet(context, ip: info.ip),
-                shape: AppShape.xs,
-                overlay: PressRegion.focusOverlay,
-                child: _IpText(ip: info.ip, style: style),
-              ),
-            ),
-          )
-        : failed
-        ? Text(
-            appLocalizations.serviceFailed,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: style.copyWith(color: colorScheme.error),
-          )
-        : SkeletonText(width: 140, style: style);
-    return Row(
-      spacing: 12,
-      children: [
-        _CountryBadge(
-          countryCode: info?.countryCode,
-          size: metrics.badgeSize,
-          active: active,
-          checking: checking,
-          onRefresh: onRefresh,
-        ),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                height:
-                    metrics.ip.leading * DashboardDensityScope.scaleOf(context),
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: ip,
-                ),
-              ),
-              const SizedBox(height: 4),
-              if (failed)
-                SizedBox(
-                  height: _chipHeight(large),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: Text(
-                      appLocalizations.tapIconToRetry,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: DashboardText.label(context),
-                    ),
-                  ),
-                )
-              else
-                _IpChips(quality: quality, loading: loading, large: large),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _IpText extends ConsumerWidget {
-  const _IpText({required this.ip, required this.style});
-
-  final String ip;
-  final TextStyle style;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final hideIp = ref.watch(
-      appSettingProvider.select((state) => state.hideIp),
-    );
-    return DashboardFitText(hideIp ? _ipMask : ip, style: style);
-  }
-}
-
-double _chipHeight(bool large) => large ? 28 : 24;
-
-const _chipSkeletonWidths = [48.0, 72.0];
-
-class _IpChips extends StatelessWidget {
-  const _IpChips({
-    required this.quality,
-    required this.loading,
-    required this.large,
-  });
-
-  final IpQuality? quality;
-  final bool loading;
-  final bool large;
-
-  @override
-  Widget build(BuildContext context) {
-    final quality = this.quality;
-    final height = _chipHeight(large);
-    // Chips that do not fit wrap onto a clipped second line; the details
-    // sheet still lists them all.
-    return SizedBox(
-      height: height,
-      child: ClipRect(
-        child: Wrap(
-          spacing: 6,
-          runSpacing: height,
-          children: switch (quality) {
-            final quality? => [
-              DashboardChip(label: quality.type.label(context), large: large),
-              DashboardChip(
-                label:
-                    '${context.appLocalizations.ipQualityShort} ${quality.level.label(context)}',
-                tone: switch (quality.level) {
-                  IpQualityLevel.good => DashboardChipTone.ok,
-                  IpQualityLevel.normal => DashboardChipTone.idle,
-                  IpQualityLevel.risky => DashboardChipTone.warn,
-                },
-                large: large,
-              ),
-            ],
-            null when loading => [
-              for (final width in _chipSkeletonWidths)
-                SkeletonPill(width: width, height: height),
-            ],
-            null => [
-              DashboardChip(
-                label: context.appLocalizations.ipTypeUnknown,
-                large: large,
-              ),
-            ],
-          },
-        ),
-      ),
-    );
-  }
-}
-
-const _spinPeriod = Duration(milliseconds: 1500);
-
-/// The exit's country on a clover that checks the exit again when tapped and
-/// turns while it is being checked.
-class _CountryBadge extends StatefulWidget {
-  const _CountryBadge({
-    required this.countryCode,
-    required this.size,
-    required this.active,
-    required this.checking,
-    required this.onRefresh,
-  });
-
-  final String? countryCode;
-  final double size;
-  final bool active;
-  final bool checking;
-  final VoidCallback onRefresh;
-
-  @override
-  State<_CountryBadge> createState() => _CountryBadgeState();
-}
-
-class _CountryBadgeState extends State<_CountryBadge>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _turns = AnimationController(
-    vsync: this,
-    duration: _spinPeriod,
-  );
-  var _hovered = false;
-  var _focused = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _spin();
-  }
-
-  @override
-  void didUpdateWidget(_CountryBadge oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.checking != widget.checking) {
-      _spin();
-    }
-  }
-
-  @override
-  void dispose() {
-    _turns.dispose();
-    super.dispose();
-  }
-
-  void _spin() {
-    if (context.disableAnimations) {
-      _turns.value = 0;
-    } else if (widget.checking) {
-      _turns.repeat();
-    } else {
-      // A clover looks the same every quarter turn, so it stops on the next.
-      final rest = (_turns.value * 4).ceil() / 4;
-      _turns.animateTo(rest, duration: _spinPeriod * (rest - _turns.value));
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = context.colorScheme;
-    final foreground = widget.active
-        ? colorScheme.onSurface
-        : colorScheme.onSurfaceVariant;
-    final enabled = !widget.checking;
-    final size = widget.size;
-    final code = widget.countryCode;
-    final tooltip = context.appLocalizations.retry;
-    final color = Color.alphaBlend(
-      foreground.withValues(alpha: enabled && _hovered ? 0.08 : 0),
-      DashboardColors.of(context).tone2,
-    );
-    return Tooltip(
-      message: tooltip,
-      child: Semantics(
-        button: true,
-        enabled: enabled,
-        label: tooltip,
-        child: PressRegion(
-          onTap: enabled ? widget.onRefresh : null,
-          onHover: (value) => setState(() => _hovered = value),
-          onFocusChange: (value) => setState(() => _focused = value),
-          child: ElasticPress(
-            enabled: enabled,
-            child: AnimatedBuilder(
-              animation: _turns,
-              builder: (_, child) => ShapeBadge(
-                shape: MaterialShapes.clover4Leaf,
-                color: color,
-                size: size,
-                rotation: _turns.value * 2 * math.pi,
-                ring: _focused ? focusRingSide(colorScheme) : null,
-                child: child,
-              ),
-              child: code == null || code.isEmpty
-                  ? GlyphIcon(
-                      AppGlyphs.proxies,
-                      size: size * 0.42,
-                      color: foreground,
-                    )
-                  : Text(
-                      code.toUpperCase(),
-                      maxLines: 1,
-                      style: AppTextStyle.footnote
-                          .of(context, emphasized: true)
-                          .copyWith(
-                            color: foreground,
-                            letterSpacing: 0.04 * AppTextStyle.footnote.size,
-                          ),
-                    ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Cells extends StatelessWidget {
-  const _Cells({
-    required this.quality,
-    required this.loading,
-    required this.active,
-    required this.gap,
-  });
-
-  final IpQuality? quality;
-  final bool loading;
-  final bool active;
-  final double gap;
-
-  @override
-  Widget build(BuildContext context) {
-    final appLocalizations = context.appLocalizations;
+    };
+    final ipValue = ipInfo == null
+        ? null
+        : ref.watch(appSettingProvider.select((state) => state.hideIp))
+        ? _ipMask
+        : ipInfo.ip;
+    final risky = quality?.level == IpQualityLevel.risky;
     final organization = switch (quality) {
       IpQuality(organization: final name?) when name.isNotEmpty => name,
       IpQuality(asn: final asn?) => 'AS$asn',
       _ => null,
     };
-    return Row(
-      spacing: gap,
-      children: [
-        _Cell(
-          label: appLocalizations.runTime,
-          value: active ? const _RunTimeValue() : const _Placeholder(),
+    Widget fact(String? value, {Color? color, bool loading = false}) =>
+        value != null
+        ? DashboardFactText(value, color: color)
+        : loading
+        ? const _FactPlaceholder()
+        : const DashboardFactText('—');
+    final ipFact = DashboardFact(
+      label: appLocalizations.outboundIp,
+      value: ipValue == null
+          ? fact(null, loading: active && !failed)
+          : _Tappable(
+              tooltip: appLocalizations.details(appLocalizations.outboundIp),
+              onTap: () => showIpQualitySheet(context, ip: ipInfo!.ip),
+              child: DashboardFactText(ipValue),
+            ),
+    );
+    final qualityFact = DashboardFact(
+      label: appLocalizations.ipQualityShort,
+      value: fact(
+        quality == null
+            ? null
+            : density.isDesktop
+            ? '${quality.level.label(context)} · ${quality.type.label(context)}'
+            : quality.level.label(context),
+        color: risky ? DashboardColors.of(context).stop : null,
+        loading: qualityLoading,
+      ),
+    );
+    if (!density.isDesktop) {
+      return DashboardCard(
+        semanticLabel: appLocalizations.exitRegion,
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              appLocalizations.exitRegion,
+              style: DashboardText.label(context),
+            ),
+            const SizedBox(height: 4),
+            _Headline(
+              text: headline,
+              color: headColor,
+              maxSize: 40,
+              minSize: 32,
+              width: grid.content,
+            ),
+            const SizedBox(height: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: sub,
+              ),
+            ),
+            const SizedBox(height: 8),
+            _FactRow(
+              widths: [grid.span(2), grid.column, grid.column],
+              gap: grid.gutter,
+              children: [
+                ipFact,
+                qualityFact,
+                DashboardFact(
+                  label: appLocalizations.runTime,
+                  value: active ? const _RunTime() : fact(null),
+                ),
+              ],
+            ),
+          ],
         ),
-        Flexible(
-          child: _Cell(
-            label: appLocalizations.ipOrganization,
-            value: organization != null
-                ? _CellText(organization)
-                : loading
-                ? SkeletonText(width: 96, style: _cellStyle(context))
-                : const _Placeholder(),
-          ),
+      );
+    }
+    final block = math.max(112.0, grid.span(2));
+    final width = grid.content - block - grid.gutter;
+    return DashboardCard(
+      semanticLabel: appLocalizations.exitRegion,
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: grid.gutter,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (active) const ProfileExpiryNotice(),
+                      Text(
+                        appLocalizations.exitRegion,
+                        style: DashboardText.label(context),
+                      ),
+                      const SizedBox(height: 4),
+                      _Headline(
+                        text: headline,
+                        color: headColor,
+                        maxSize: density.isCompact ? 56 : 72,
+                        minSize: 48,
+                        width: width,
+                      ),
+                      const SizedBox(height: 8),
+                      sub,
+                    ],
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 16),
+                    child: _FactRow(
+                      widths: [for (var i = 0; i < 3; i++) grid.span(3)],
+                      gap: grid.gutter,
+                      children: [
+                        ipFact,
+                        qualityFact,
+                        DashboardFact(
+                          label: appLocalizations.ipOrganization,
+                          value: fact(organization, loading: qualityLoading),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Align(
+              alignment: Alignment.topCenter,
+              child: DashboardStartButton.square(size: block),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
 
-class _Cell extends StatelessWidget {
-  const _Cell({required this.label, required this.value});
+/// The region set as large as its column lets it, down to [minSize], and
+/// past that over two lines.
+class _Headline extends StatelessWidget {
+  const _Headline({
+    required this.text,
+    required this.color,
+    required this.maxSize,
+    required this.minSize,
+    required this.width,
+  });
 
-  final String label;
-  final Widget value;
+  final String? text;
+  final Color color;
+  final double maxSize;
+  final double minSize;
+  final double width;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+    final text = this.text;
+    final largest = DashboardText.headline(context, maxSize, color: color);
+    if (text == null) {
+      return SkeletonText(width: maxSize * 3, style: largest);
+    }
+    final natural = globalState.measure
+        .computeTextSize(Text(text, style: largest))
+        .width;
+    final size = natural <= width
+        ? maxSize
+        : math.max(minSize, (maxSize * width / natural).floorToDouble());
+    return Text(
+      text,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: DashboardText.headline(context, size, color: color),
+    );
+  }
+}
+
+class _FactRow extends StatelessWidget {
+  const _FactRow({
+    required this.widths,
+    required this.gap,
+    required this.children,
+  });
+
+  final List<double> widths;
+  final double gap;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: gap,
       children: [
-        Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: DashboardText.label(context),
-        ),
-        const SizedBox(height: 2),
-        value,
+        for (final (index, child) in children.indexed)
+          if (index < children.length - 1)
+            SizedBox(width: widths[index], child: child)
+          else
+            Flexible(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: widths[index]),
+                child: child,
+              ),
+            ),
       ],
     );
   }
 }
 
-TextStyle _cellStyle(BuildContext context) =>
-    AppTextStyle.subheadline.of(context, emphasized: true).toTabular;
+class _FactPlaceholder extends StatelessWidget {
+  const _FactPlaceholder();
 
-class _CellText extends StatelessWidget {
-  const _CellText(this.text);
+  @override
+  Widget build(BuildContext context) {
+    final style = DashboardText.value(context);
+    return SizedBox(
+      width: 72,
+      height: style.fontSize! * style.height!,
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: SizedBox(
+          width: 72,
+          height: style.fontSize! * 0.8,
+          child: ColoredBox(color: DashboardColors.of(context).faint),
+        ),
+      ),
+    );
+  }
+}
+
+class _SubText extends StatelessWidget {
+  const _SubText(this.text, {this.color, this.maxLines = 2});
 
   final String text;
+  final Color? color;
+  final int? maxLines;
 
   @override
   Widget build(BuildContext context) {
     return Text(
       text,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: _cellStyle(context),
+      maxLines: maxLines,
+      overflow: maxLines == null ? TextOverflow.visible : TextOverflow.ellipsis,
+      style: DashboardText.lead(context).copyWith(color: color),
     );
   }
 }
 
-class _Placeholder extends StatelessWidget {
-  const _Placeholder();
+class _Tappable extends StatelessWidget {
+  const _Tappable({
+    required this.tooltip,
+    required this.onTap,
+    required this.child,
+  });
+
+  final String tooltip;
+  final VoidCallback onTap;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    return Text('—', maxLines: 1, style: _cellStyle(context));
+    return Tooltip(
+      message: tooltip,
+      child: FocusRing(
+        shape: AppShape.none,
+        child: InkWell(customBorder: AppShape.none, onTap: onTap, child: child),
+      ),
+    );
   }
 }
 
-class _RunTimeValue extends ConsumerWidget {
-  const _RunTimeValue();
+/// The group the traffic takes and the node it goes out by, with a link to
+/// the proxies to pick another.
+class _RouteLine extends ConsumerWidget {
+  const _RouteLine({required this.group, required this.node});
+
+  final String group;
+  final String node;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return _CellText(getTimeText(ref.watch(runTimeProvider)));
+    final mobile = !DashboardDensityScope.of(context).isDesktop;
+    final colorScheme = context.colorScheme;
+    final style = mobile
+        ? DashboardText.body(context)
+        : DashboardText.lead(context);
+    final route = Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(
+            text: '$group → ',
+            style: style.copyWith(color: colorScheme.onSurfaceVariant),
+          ),
+          TextSpan(
+            text: node,
+            style: mobile
+                ? DashboardText.value(context)
+                : DashboardText.lead(context, emphasized: true),
+          ),
+        ],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    final link = DashboardLink(
+      label: mobile
+          ? context.appLocalizations.switchNodeShort
+          : context.appLocalizations.switchNode,
+      style: mobile ? DashboardText.smallLink(context) : null,
+      onTap: () =>
+          ref.read(currentPageLabelProvider.notifier).toPage(PageLabel.proxies),
+    );
+    return Row(
+      mainAxisSize: mobile ? MainAxisSize.max : MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      spacing: mobile ? 12 : 16,
+      children: [
+        if (mobile) Expanded(child: route) else Flexible(child: route),
+        link,
+      ],
+    );
   }
 }
 
-const _morphDuration = Duration(milliseconds: 450);
+class _RunTime extends ConsumerWidget {
+  const _RunTime();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return DashboardFactText(getTimeText(ref.watch(runTimeProvider)));
+  }
+}
+
 const _stateDuration = Duration(milliseconds: 150);
 
-final _startMorph = Morph(MaterialShapes.circle, MaterialShapes.cookie9Sided);
+enum _StartKind { stop, start, wait, retry, unavailable }
 
-Path _morphPath(double progress) => _startMorph.toPath(progress: progress);
-
-double _morphTurn(double progress) => progress * 2 * math.pi / 9;
-
-/// A circle with a play glyph while stopped that grows the cookie-9 of a
-/// running tunnel, the way the M3 Expressive loader morphs between shapes.
-class _StartToggle extends ConsumerStatefulWidget {
-  const _StartToggle({
-    required this.size,
-    required this.enabled,
-    required this.running,
-    required this.suspended,
-  });
+class DashboardStartButton extends ConsumerStatefulWidget {
+  const DashboardStartButton.square({super.key, required this.size});
 
   final double size;
-  final bool enabled;
-  final bool running;
-  final bool suspended;
 
   @override
-  ConsumerState<_StartToggle> createState() => _StartToggleState();
+  ConsumerState<DashboardStartButton> createState() =>
+      _DashboardStartButtonState();
 }
 
-class _StartToggleState extends ConsumerState<_StartToggle>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: _morphDuration,
-    value: widget.running ? 1 : 0,
-  );
-  late final CurvedAnimation _progress = CurvedAnimation(
-    parent: _controller,
-    curve: Curves.easeOutBack,
-    reverseCurve: Curves.easeInCubic,
-  );
+class _DashboardStartButtonState extends ConsumerState<DashboardStartButton> {
   var _hovered = false;
-  var _pressed = false;
   var _focused = false;
-
-  /// The M3 state layer, painted inside the shape: the card's decoration
-  /// covers the button, so ink on the card would never show.
-  double get _overlay => !widget.enabled
-      ? 0
-      : _focused
-      ? 0.1
-      : _hovered
-      ? 0.08
-      : 0;
-
-  @override
-  void didUpdateWidget(_StartToggle oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.running != widget.running) {
-      widget.running ? _controller.forward() : _controller.reverse();
-    }
-  }
-
-  @override
-  void dispose() {
-    _progress.dispose();
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _toggle() {
-    ref.read(commonActionProvider.notifier).toggleRunning();
-  }
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = context.colorScheme;
+    final colors = DashboardColors.of(context);
     final appLocalizations = context.appLocalizations;
-    final glass = LiquidGlassScope.of(context);
+    final density = DashboardDensityScope.of(context);
+    final runState = watchRunState(ref);
+    final kind = switch (runState) {
+      DashboardRunState.running ||
+      DashboardRunState.suspended => _StartKind.stop,
+      DashboardRunState.stopped => _StartKind.start,
+      DashboardRunState.connecting => _StartKind.wait,
+      DashboardRunState.coreFailed => _StartKind.retry,
+      DashboardRunState.noProfile => _StartKind.unavailable,
+    };
+    final ink = colorScheme.onSurface;
+    final (Color fill, Color foreground, Color? edge) = switch (kind) {
+      _StartKind.stop => (colors.stop, colors.onStop, null),
+      _StartKind.start || _StartKind.retry => (ink, colors.page, null),
+      _StartKind.wait => (Colors.transparent, ink, ink),
+      _StartKind.unavailable => (
+        colors.faint,
+        colorScheme.onSurfaceVariant,
+        null,
+      ),
+    };
+    final enabled = kind != _StartKind.wait && kind != _StartKind.unavailable;
+    final action = switch (kind) {
+      _StartKind.stop => appLocalizations.stop,
+      _StartKind.start || _StartKind.unavailable => appLocalizations.start,
+      _StartKind.wait => appLocalizations.waitAction,
+      _StartKind.retry => appLocalizations.retry,
+    };
+    final state = switch (runState) {
+      DashboardRunState.running => appLocalizations.running,
+      DashboardRunState.suspended => appLocalizations.suspended,
+      DashboardRunState.connecting => appLocalizations.connecting,
+      DashboardRunState.coreFailed => appLocalizations.coreFailed,
+      DashboardRunState.stopped ||
+      DashboardRunState.noProfile => appLocalizations.notRunning,
+    };
+    void press() {
+      if (kind == _StartKind.retry) {
+        restartCoreWithConfirm(context, ref);
+      } else {
+        ref.read(commonActionProvider.notifier).toggleRunning();
+      }
+    }
+
+    final wordSize = dashboardSizeOf(
+      density,
+      wide: 32,
+      compact: 28,
+      mobile: 24,
+    );
+    final word = Text(
+      action,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: DashboardText.figure(context, wordSize, color: foreground),
+    );
+    final icon = _StartIcon(kind: kind, size: 24, color: foreground);
+    final overlay = enabled && (_hovered || _focused) ? 0.06 : 0.0;
     final size = widget.size;
-    final enabled = widget.enabled;
-    final fill = enabled
-        ? colorScheme.primary
-        : DashboardColors.of(context).tone2;
-    final ink = enabled ? colorScheme.onPrimary : colorScheme.onSurfaceVariant;
-    final tooltip = widget.suspended
-        ? appLocalizations.suspended
-        : widget.running
-        ? appLocalizations.stop
-        : appLocalizations.start;
-    final stateDuration = context.motionDuration(_stateDuration);
-    return Tooltip(
-      message: tooltip,
-      child: Semantics(
-        button: true,
-        enabled: enabled,
-        label: tooltip,
-        child: PressRegion(
-          onTap: enabled ? _toggle : null,
-          onHover: (value) => setState(() => _hovered = value),
-          onPressedChanged: (value) => setState(() => _pressed = value),
-          onFocusChange: (value) => setState(() => _focused = value),
-          child: ElasticPress(
-            enabled: enabled,
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(end: _overlay),
-              duration: stateDuration,
-              builder: (_, overlay, child) => AnimatedBuilder(
-                animation: _progress,
-                builder: (_, child) {
-                  final progress = _progress.value;
-                  final color = Color.alphaBlend(
-                    ink.withValues(alpha: overlay),
-                    fill,
-                  );
-                  return CustomPaint(
-                    painter: _MorphPainter(
-                      progress: progress,
-                      color: glass ? null : color,
-                      shadow: enabled
-                          ? colorScheme.primary.withValues(alpha: 0.3)
-                          : Colors.transparent,
-                      ring: _focused
-                          ? focusRingSide(colorScheme, standsOff: true)
-                          : null,
-                    ),
-                    child: glass
-                        ? LiquidGlass(
-                            style: LiquidGlassStyle.tinted(colorScheme, color),
-                            clipper: _MorphClipper(progress),
-                            pressed: _pressed,
-                            child: child,
-                          )
-                        : child,
-                  );
-                },
-                child: child,
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: '$state, $action',
+      child: InkResponse(
+        onTap: enabled ? press : null,
+        onHover: (value) => setState(() => _hovered = value),
+        onFocusChange: (value) => setState(() => _focused = value),
+        overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+        splashFactory: NoSplash.splashFactory,
+        child: ExcludeSemantics(
+          child: SizedBox.square(
+            dimension: size,
+            child: AnimatedContainer(
+              duration: context.motionDuration(_stateDuration),
+              padding: EdgeInsets.all(
+                size >= 160
+                    ? 16
+                    : density.isDesktop
+                    ? 12
+                    : 10,
               ),
-              child: SizedBox.square(
-                dimension: size,
-                child: Center(
-                  child: widget.suspended
-                      ? GlyphIcon(
-                          AppGlyphs.wifiOff,
-                          size: size * 0.34,
-                          color: ink,
-                          fill: 1,
-                        )
-                      : TweenAnimationBuilder<double>(
-                          tween: Tween(end: widget.running ? 1 : 0),
-                          duration: _morphDuration,
-                          curve: Curves.easeOutBack,
-                          builder: (_, progress, _) => GlyphIcon(
-                            AppGlyphs.playPause(progress),
-                            size: size * 0.34,
-                            color: ink,
-                            fill: 1,
-                          ),
-                        ),
+              decoration: ShapeDecoration(
+                color: Color.alphaBlend(
+                  foreground.withValues(alpha: overlay),
+                  fill,
                 ),
+                shape: AppShape.none.copyWith(
+                  side: _focused
+                      ? focusRingSide(colorScheme, standsOff: true)
+                      : edge != null
+                      ? BorderSide(color: edge, width: 2)
+                      : BorderSide.none,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [icon, word],
               ),
             ),
           ),
@@ -858,93 +650,72 @@ class _StartToggleState extends ConsumerState<_StartToggle>
   }
 }
 
-/// Fills the morph, or with no [color] leaves its inside to glass and casts
-/// [shadow] only outside it, as one under glass would show through.
-class _MorphPainter extends CustomPainter {
-  const _MorphPainter({
-    required this.progress,
+class _StartIcon extends StatelessWidget {
+  const _StartIcon({
+    required this.kind,
+    required this.size,
     required this.color,
-    required this.shadow,
-    required this.ring,
   });
 
-  static const _shadowOffset = Offset(0, 6);
-  static const _shadowBlur = 14.0;
+  final _StartKind kind;
+  final double size;
+  final Color color;
 
-  final double progress;
-  final Color? color;
-  final Color shadow;
-  final BorderSide? ring;
+  @override
+  Widget build(BuildContext context) {
+    if (kind == _StartKind.retry) {
+      return GlyphIcon(AppGlyphs.refresh, size: size, color: color);
+    }
+    return SizedBox.square(
+      dimension: size,
+      child: CustomPaint(
+        painter: _StartIconPainter(kind: kind, color: color),
+      ),
+    );
+  }
+}
+
+class _StartIconPainter extends CustomPainter {
+  const _StartIconPainter({required this.kind, required this.color});
+
+  final _StartKind kind;
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final path = _morphPath(progress);
-    final color = this.color;
-    canvas
-      ..save()
-      ..translate(size.width / 2, size.height / 2)
-      ..rotate(_morphTurn(progress))
-      ..scale(size.width, size.height)
-      ..translate(-0.5, -0.5);
-    if (shadow.a > 0) {
-      canvas.save();
-      if (color == null) {
-        canvas.clipPath(
+    final paint = Paint()..color = color;
+    final unit = size.width / 24;
+    switch (kind) {
+      case _StartKind.stop:
+        canvas.drawRect(const Rect.fromLTWH(3, 3, 18, 18).scale(unit), paint);
+      case _StartKind.start || _StartKind.unavailable:
+        canvas.drawPath(
           Path()
-            ..fillType = PathFillType.evenOdd
-            ..addRect(const Rect.fromLTRB(-1, -1, 2, 2))
-            ..addPath(path, Offset.zero),
+            ..moveTo(4 * unit, 2 * unit)
+            ..lineTo(22 * unit, 12 * unit)
+            ..lineTo(4 * unit, 22 * unit)
+            ..close(),
+          paint,
         );
-      }
-      canvas
-        ..translate(
-          _shadowOffset.dx / size.width,
-          _shadowOffset.dy / size.height,
-        )
-        ..drawPath(
-          path,
-          Paint()
-            ..color = shadow
-            ..maskFilter = MaskFilter.blur(
-              BlurStyle.normal,
-              _shadowBlur / 2 / size.width,
-            ),
-        )
-        ..restore();
+      case _StartKind.wait:
+        for (final x in const [2.0, 10.0, 18.0]) {
+          canvas.drawRect(Rect.fromLTWH(x, 10, 4, 4).scale(unit), paint);
+        }
+      case _StartKind.retry:
+        break;
     }
-    if (color != null) {
-      canvas.drawPath(path, Paint()..color = color);
-    }
-    if (ring case final ring?) {
-      strokeUnitShape(canvas, path, size.width, ring);
-    }
-    canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_MorphPainter oldDelegate) =>
-      oldDelegate.progress != progress ||
-      oldDelegate.color != color ||
-      oldDelegate.shadow != shadow ||
-      oldDelegate.ring != ring;
+  bool shouldRepaint(_StartIconPainter oldDelegate) =>
+      oldDelegate.kind != kind || oldDelegate.color != color;
 }
 
-class _MorphClipper extends CustomClipper<Path> {
-  const _MorphClipper(this.progress);
-
-  final double progress;
-
-  @override
-  Path getClip(Size size) {
-    final transform =
-        Matrix4.translationValues(size.width / 2, size.height / 2, 0)
-          ..rotateZ(_morphTurn(progress))
-          ..scaleByDouble(size.width, size.height, 1, 1)
-          ..translateByDouble(-0.5, -0.5, 0, 1);
-    return _morphPath(progress).transform(transform.storage);
-  }
-
-  @override
-  bool shouldReclip(_MorphClipper oldClipper) =>
-      oldClipper.progress != progress;
+extension on Rect {
+  Rect scale(double factor) => Rect.fromLTWH(
+    left * factor,
+    top * factor,
+    width * factor,
+    height * factor,
+  );
 }

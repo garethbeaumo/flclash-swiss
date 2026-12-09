@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_clash/common/app_localizations.dart';
@@ -6,20 +7,22 @@ import 'package:fl_clash/common/constant.dart';
 import 'package:fl_clash/common/l10n_labels.dart';
 import 'package:fl_clash/common/tray.dart';
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
-import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/state.dart';
 import 'package:fl_clash/state.dart';
 import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart';
 import 'package:riverpod/riverpod.dart';
-import 'package:rust_api/tray.dart';
+import 'package:tray/tray.dart';
 
 import '../helpers/app_paths.dart';
-import '../helpers/fake_tray_host.dart';
+
+const _channel = MethodChannel('tray');
 
 const _proxyGroup = Group(
   name: 'Proxy',
@@ -67,36 +70,23 @@ TrayState _trayState({
   );
 }
 
-Map<String, Object?> _describe(TrayItem item) {
-  return {
-    'id': item.id,
-    'type': item.kind.name,
-    'label': item.label,
-    if (item.detail != null) 'detail': item.detail,
-    'enabled': item.enabled,
-    'checked': item.checked,
-    'items': item.items.map(_describe).toList(),
-  };
+List<Map<Object?, Object?>> _items(MethodCall? call) {
+  final menu = (call?.arguments as Map?)?['menu'] as List?;
+  return menu?.cast<Map<Object?, Object?>>() ?? const [];
 }
 
-List<Map<String, Object?>> _items(TrayContent? content) {
-  return content?.menu.map(_describe).toList() ?? const [];
+Map<Object?, Object?> _item(MethodCall? call, String label) {
+  return _items(call).firstWhere((item) => item['label'] == label);
 }
 
-Map<String, Object?> _item(TrayContent? content, String label) {
-  return _items(content).firstWhere((item) => item['label'] == label);
-}
-
-List<String> _labels(TrayContent? content) {
-  return _items(
-    content,
-  ).map((item) => item['label']).whereType<String>().toList();
+List<String> _labels(MethodCall? call) {
+  return _items(call).map((item) => item['label']).whereType<String>().toList();
 }
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  late FakeTrayHost host;
+  late List<MethodCall> calls;
   late ProviderContainer container;
   late AppTray tray;
 
@@ -105,7 +95,7 @@ void main() {
   setUpAll(() async {
     root = Directory.systemTemp.createTempSync('tray_menu_test');
     await useAppPaths(root);
-    loadAppLocalizations(const Locale('en'));
+    await AppLocalizations.load(const Locale('en'));
   });
 
   tearDownAll(() {
@@ -123,18 +113,32 @@ void main() {
 
   setUp(() {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-    host = FakeTrayHost();
+    calls = [];
     tray = AppTray.forPlatform(isMacOS: true, isWindows: false);
     container = ProviderContainer();
-    Tray.instance.resetForTesting(host);
+    Tray.instance.resetForTesting();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_channel, (call) async {
+          calls.add(call);
+          return true;
+        });
   });
 
   tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_channel, null);
     container.dispose();
     debugDefaultTargetPlatformOverride = null;
   });
 
-  TrayContent? showCall() => host.lastShown;
+  MethodCall? showCall() {
+    for (final call in calls.reversed) {
+      if (call.method == 'show') {
+        return call;
+      }
+    }
+    return null;
+  }
 
   Future<void> update(TrayState trayState, {AppTray? on}) {
     return (on ?? tray).update(
@@ -157,24 +161,6 @@ void main() {
       expect(_labels(showCall()), contains(currentAppLocalizations.exit));
     },
   );
-
-  test('SystemAction.updateTray logs a tray the platform refuses, with its '
-      'reason, rather than throwing', () async {
-    globalState.container = container;
-    trayPort = tray;
-    addTearDown(() => trayPort = null);
-    final wasAttached = globalState.isAttach;
-    globalState.isAttach = true;
-    addTearDown(() => globalState.isAttach = wasAttached);
-    host.showFailure = 'no status notifier watcher';
-
-    await container.read(systemActionProvider.notifier).updateTray();
-
-    expect(
-      container.read(logsProvider).list.map((log) => log.payload),
-      contains(contains('no status notifier watcher')),
-    );
-  });
 
   test('builds the stopped menu without the running-only toggles', () async {
     await update(_trayState());
@@ -215,12 +201,16 @@ void main() {
     test('names the mode in the tooltip and ships the safe icon', () async {
       await update(_trayState(isStart: true, safeMode: true));
 
-      final content = showCall()!;
+      final arguments = showCall()!.arguments as Map;
       final l10n = currentAppLocalizations;
-      expect(content.toolTip, '$appName (${l10n.safeMode})');
+      expect(arguments['toolTip'], '$appName (${l10n.safeMode})');
+      final reps = ((arguments['icon'] as Map)['reps'] as List).cast<Map>();
+      final base = reps.firstWhere((rep) => rep['scale'] == 1.0);
       expect(
-        content.image.pngs.first,
-        File('assets/images/tray/macos/status_4.png').readAsBytesSync(),
+        base['bytes'],
+        base64Encode(
+          File('assets/images/tray/macos/status_4.png').readAsBytesSync(),
+        ),
       );
     });
   });
@@ -232,20 +222,22 @@ void main() {
         .where((item) => item['checked'] == true)
         .map((item) => item['label'])
         .toList();
-    expect(checkedModes, contains(currentAppLocalizations.global));
+    expect(checkedModes, contains(Intl.message(Mode.global.name)));
   });
 
   test('sends icon, tooltip and menu in a single show call', () async {
     await update(_trayState(isStart: true, tunEnable: true));
 
-    expect(host.shown, hasLength(1));
+    final showCalls = calls.where((call) => call.method == 'show').toList();
+    expect(showCalls, hasLength(1));
 
-    final content = host.shown.single;
-    expect(content.toolTip, appName);
-    expect(content.menu, isNotEmpty);
-    expect(content.image.pngs, hasLength(Tray.variantScales.length));
-    expect(content.image.pngs, everyElement(isNotEmpty));
-    expect(content.image.template, isTrue);
+    final arguments = showCalls.single.arguments as Map;
+    expect(arguments['toolTip'], appName);
+    expect(arguments['menu'], isNotEmpty);
+    final reps = ((arguments['icon'] as Map)['reps'] as List).cast<Map>();
+    expect(reps.map((rep) => rep['scale']), containsAll([1.0, 2.0, 3.0, 4.0]));
+    expect(reps.map((rep) => rep['bytes']), everyElement(isNotEmpty));
+    expect((arguments['icon'] as Map)['isTemplate'], isTrue);
   });
 
   test('ships the color status icon once monochrome is off', () async {
@@ -253,11 +245,15 @@ void main() {
       _trayState(isStart: true, tunEnable: true, monochromeTrayIcon: false),
     );
 
-    final content = showCall()!;
-    expect(content.image.template, isFalse);
+    final arguments = showCall()!.arguments as Map;
+    expect((arguments['icon'] as Map)['isTemplate'], isFalse);
+    final reps = ((arguments['icon'] as Map)['reps'] as List).cast<Map>();
+    final base = reps.firstWhere((rep) => rep['scale'] == 1.0);
     expect(
-      content.image.pngs.first,
-      File('assets/images/tray/unix/status_3.png').readAsBytesSync(),
+      base['bytes'],
+      base64Encode(
+        File('assets/images/tray/unix/status_3.png').readAsBytesSync(),
+      ),
     );
     expect(
       _item(showCall(), currentAppLocalizations.monochromeIcon)['checked'],
@@ -269,15 +265,15 @@ void main() {
     await update(_trayState(isStart: true));
     await update(_trayState(isStart: true));
 
-    expect(host.shown, hasLength(1));
+    expect(calls.where((call) => call.method == 'show'), hasLength(1));
   });
 
   test('menu item ids are stable across identical rebuilds', () async {
     await update(_trayState());
     final first = _items(showCall()).map((item) => item['id']).toList();
 
-    host = FakeTrayHost();
-    Tray.instance.resetForTesting(host);
+    Tray.instance.resetForTesting();
+    calls.clear();
 
     await update(_trayState());
     final second = _items(showCall()).map((item) => item['id']).toList();
@@ -303,7 +299,7 @@ void main() {
       showCall(),
     ).firstWhere((item) => item['type'] == 'submenu');
     expect(submenu['label'], 'Proxy');
-    final children = (submenu['items'] as List).cast<Map<String, Object?>>();
+    final children = (submenu['items'] as List).cast<Map<Object?, Object?>>();
     expect(children.map((item) => item['label']), contains('A'));
   });
 
@@ -357,7 +353,7 @@ void main() {
 
       final submenu = _item(showCall(), 'Proxy');
       expect(submenu['detail'], '120');
-      final children = (submenu['items'] as List).cast<Map<String, Object?>>();
+      final children = (submenu['items'] as List).cast<Map<Object?, Object?>>();
       expect(children.map((item) => item['detail']), [
         '120',
         currentAppLocalizations.timeout,
@@ -408,7 +404,8 @@ void main() {
         on: windows,
       );
 
-      expect(showCall()!.image.template, isFalse);
+      final arguments = showCall()!.arguments as Map;
+      expect((arguments['icon'] as Map)['isTemplate'], isFalse);
       expect(
         _items(showCall()).where((item) => item['type'] == 'submenu'),
         isEmpty,
@@ -443,7 +440,7 @@ void main() {
     test('never pushes a tray title', () async {
       await windows.updateTitle(showTrayTitle: true, traffic: const Traffic());
 
-      expect(host.titles, isEmpty);
+      expect(calls.where((call) => call.method == 'setTitle'), isEmpty);
     });
   });
 }

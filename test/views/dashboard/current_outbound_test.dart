@@ -1,5 +1,4 @@
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/common/ip_quality.dart';
 import 'package:fl_clash/common/service_probe.dart'
     show directOutbound, routedOutbound;
 import 'package:fl_clash/core/controller.dart';
@@ -11,24 +10,17 @@ import 'package:fl_clash/providers/outbound_ip.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/routed_probe.dart';
 import 'package:fl_clash/state.dart';
-import 'package:fl_clash/ui/icons/icons.dart';
+import 'package:fl_clash/ui/ui.dart';
 import 'package:fl_clash/views/dashboard/layout.dart';
-import 'package:fl_clash/views/dashboard/widgets/card.dart';
 import 'package:fl_clash/views/dashboard/widgets/current_outbound.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'dart:async';
-import 'dart:math' as math;
 
-import 'package:flutter/rendering.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
 
-import '../../helpers/glyph_finders.dart';
 import '../../helpers/test_app.dart';
-import 'package:prism_ui/prism_ui.dart';
-import '../../helpers/host_scaffold.dart';
 
 const _ip = '203.0.113.9';
 
@@ -41,6 +33,8 @@ const _residential = IpQuality(
   organization: 'Example Broadband',
   asn: 64500,
 );
+
+const _stopRed = Color(0xFFD7000F);
 
 class _MockCore extends Mock implements CoreHandlerInterface {}
 
@@ -78,55 +72,53 @@ OutboundIpResult _address({int coreEpoch = 1}) => OutboundIpResult(
   routeVersion: 1,
 );
 
-Widget _card({DashboardDensity density = DashboardDensity.standard}) =>
-    HostScaffold(
-      body: Align(
-        alignment: Alignment.topLeft,
-        child: SizedBox(
-          width: density.isDesktop ? 600 : 380,
-          height: density.isDesktop ? 208 : null,
-          child: DashboardDensityScope(
-            density: density,
-            scale: 1,
-            child: const CurrentOutboundCard(),
-          ),
+Widget _card({DashboardDensity density = DashboardDensity.standard}) {
+  final width = density.isDesktop ? 1200.0 : 350.0;
+  return Scaffold(
+    body: Align(
+      alignment: Alignment.topLeft,
+      child: SizedBox(
+        width: width,
+        child: DashboardDensityScope(
+          density: density,
+          scale: 1,
+          grid: SwissGrid.of(density.isDesktop ? width + 128 : width + 40),
+          child: const CurrentOutboundCard(),
         ),
       ),
-    );
+    ),
+  );
+}
 
 Widget _app(
   Future<IpQuality> Function(Ref ref, String ip) quality, {
   DashboardDensity density = DashboardDensity.standard,
-  bool root = false,
+  bool running = true,
+  CoreStatus core = CoreStatus.connected,
+  String? error,
 }) {
   return TestApp(
     locale: const Locale('en'),
     overrides: [
       profilesProvider.overrideWithValue(const [_profile]),
       suspendProvider.overrideWithValue(false),
-      rootAccessProvider.overrideWith((_) async => root),
-      outboundIpProbeProvider.overrideWithBuild(
-        (_, _) => const RoutedProbeState({
-          routedOutbound: ProbeEntry(
-            phase: ProbePhase.fresh,
-            value: IpInfo(ip: _ip, countryCode: 'GB'),
-          ),
-        }),
-      ),
+      coreStatusProvider.overrideWithBuild((_, _) => core),
+      coreErrorMessageProvider.overrideWithBuild((_, _) => error),
+      runTimeProvider.overrideWithBuild((_, _) => running ? 1 : null),
+      outboundIpProbeProvider.overrideWith(_Ips.new),
       ipQualityProvider.overrideWith(quality),
     ],
     child: _card(density: density),
   );
 }
 
-Widget _probingApp(
-  CoreHandlerInterface core, {
-  Future<IpQuality> Function(Ref ref, String ip)? quality,
-}) {
+Widget _probingApp(CoreHandlerInterface core) {
+  when(() => core.watchRoute(any())).thenAnswer((_) async => null);
   return TestApp(
     locale: const Locale('en'),
     overrides: [
       profilesProvider.overrideWithValue(const [_profile]),
+      coreStatusProvider.overrideWithBuild((_, _) => CoreStatus.connected),
       routeTrackerProvider.overrideWithBuild(
         (ref, _) => RouteState(
           coreEpoch: 1,
@@ -138,186 +130,57 @@ Widget _probingApp(
         ),
       ),
       coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
-      ipQualityProvider.overrideWith(quality ?? (_, _) async => _residential),
+      ipQualityProvider.overrideWith((_, _) async => _residential),
     ],
     child: _card(),
   );
 }
 
 void _useTallView(WidgetTester tester) {
-  tester.view.physicalSize = const Size(1000, 1600);
+  tester.view.physicalSize = const Size(1400, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
-Finder _clover() => find.ancestor(
-  of: find.byType(ShapeBadge),
-  matching: find.byWidgetPredicate((widget) => widget is PressRegion),
-);
-
-double _cloverTurn(WidgetTester tester) => tester
-    .widget<ShapeBadge>(
-      find.descendant(of: _clover(), matching: find.byType(ShapeBadge)),
-    )
-    .rotation;
-
-DashboardChip _chip(WidgetTester tester, String label) =>
-    tester.widget<DashboardChip>(
-      find.ancestor(of: find.text(label), matching: find.byType(DashboardChip)),
-    );
+Color? _colorOf(WidgetTester tester, String text) =>
+    tester.widget<Text>(find.text(text)).style?.color;
 
 void main() {
   setUpAll(() => registerFallbackValue(const OutboundIpParams(timeout: 0)));
 
-  group('root access', () {
-    if (rsFeature) {
-      testWidgets('fades in a border and names it only to a screen reader', (
-        tester,
-      ) async {
-        final semantics = tester.ensureSemantics();
-        await tester.pumpWidget(_app((_, _) async => _residential, root: true));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 150));
-
-        final midway = tester.widget<DashboardCard>(find.byType(DashboardCard));
-        expect(midway.side.color.a, inExclusiveRange(0, 1));
-
-        await tester.pump(commonDuration);
-
-        final card = tester.widget<DashboardCard>(find.byType(DashboardCard));
-        expect(card.side.color.a, closeTo(1, 0.01));
-        expect(find.text('Root'), findsNothing);
-        expect(find.bySemanticsLabel(RegExp('Status Root')), findsOneWidget);
-        semantics.dispose();
-      });
-    }
-
-    testWidgets('leaves the card plain without it', (tester) async {
-      await tester.pumpWidget(_app((_, _) async => _residential));
-      await tester.pump(commonDuration);
-
-      final card = tester.widget<DashboardCard>(find.byType(DashboardCard));
-      expect(card.side, BorderSide.none);
-    });
-  });
-
-  group('the exit address', () {
-    testWidgets('shows with its country, type, quality and organization', (
-      tester,
-    ) async {
+  group('the exit', () {
+    testWidgets('leads with its region over its address, quality and '
+        'organization', (tester) async {
+      _useTallView(tester);
       await tester.pumpWidget(_app((_, _) async => _residential));
       await tester.pump();
 
+      expect(find.text('Exit'), findsOneWidget);
+      expect(find.text('United Kingdom'), findsOneWidget);
       expect(find.text(_ip), findsOneWidget);
-      expect(find.text('GB'), findsOneWidget);
-      expect(find.text('Residential'), findsOneWidget);
-      expect(_chip(tester, 'Quality Good').tone, DashboardChipTone.ok);
+      expect(find.text('Good · Residential'), findsOneWidget);
       expect(find.text('Example Broadband'), findsOneWidget);
-      expect(find.text('Status'), findsOneWidget);
-      expect(find.byGlyph(AppGlyphs.refresh), findsNothing);
+      expect(find.byType(DashboardStartButton), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
-    testWidgets('a little wider than its card shrinks to fit', (tester) async {
-      await tester.pumpWidget(_app((_, _) async => _residential));
-      await tester.pump();
-
-      expect(tester.widget<Text>(find.text(_ip)).overflow, isNull);
-      expect(
-        find.ancestor(of: find.text(_ip), matching: find.byType(FittedBox)),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets('a risky one shows its quality in the warning tone', (
+    testWidgets('a risky one shows its quality in the warning red', (
       tester,
     ) async {
+      _useTallView(tester);
       await tester.pumpWidget(
         _app((_, _) async => _residential.copyWith(isTor: true)),
       );
       await tester.pump();
 
-      expect(_chip(tester, 'Quality Risky').tone, DashboardChipTone.warn);
-    });
-
-    testWidgets('says its type is unknown when no type was found', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        _app((_, _) async => throw const IpQualityLookupException([])),
-      );
-      await tester.pump();
-
-      expect(find.text('GB'), findsOneWidget);
-      expect(find.text('Not running'), findsOneWidget);
-      expect(_chip(tester, 'Unknown type').tone, DashboardChipTone.idle);
-      expect(find.byType(DashboardChip), findsNWidgets(2));
-      expect(find.text('Example Broadband'), findsNothing);
-    });
-
-    testWidgets('holds the place of its quality while it loads', (
-      tester,
-    ) async {
-      final quality = Completer<IpQuality>();
-      await tester.pumpWidget(
-        TestApp(
-          locale: const Locale('en'),
-          overrides: [
-            profilesProvider.overrideWithValue(const [_profile]),
-            suspendProvider.overrideWithValue(false),
-            outboundIpProbeProvider.overrideWith(_Ips.new),
-            ipQualityProvider.overrideWith((_, _) => quality.future),
-          ],
-          child: _card(),
-        ),
-      );
-      await tester.pump();
-
-      expect(find.byType(SkeletonPill), findsNWidgets(3));
-      expect(find.byType(SkeletonText), findsOneWidget);
-      expect(tester.widget<PressRegion>(_clover()).onTap, isNull);
-      final turn = _cloverTurn(tester);
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(_cloverTurn(tester), isNot(turn));
-
-      quality.complete(_residential);
-      await tester.pumpAndSettle();
-
-      expect(find.byType(SkeletonPill), findsNothing);
-      expect(find.text('Residential'), findsOneWidget);
-      expect(_cloverTurn(tester) % (math.pi / 2), closeTo(0, 1e-9));
-      expect(tester.widget<PressRegion>(_clover()).onTap, isNotNull);
-    });
-
-    testWidgets('checks a failed quality again from its clover', (
-      tester,
-    ) async {
-      final core = _MockCore();
-      when(() => core.outboundIp(any())).thenAnswer((_) async => _address());
-      var calls = 0;
-      await tester.pumpWidget(
-        _probingApp(
-          core,
-          quality: (_, _) async {
-            calls++;
-            throw const IpQualityLookupException([]);
-          },
-        ),
-      );
-      await tester.pump();
-      await tester.pump(commonDuration);
-      expect(find.text('Unknown type'), findsOneWidget);
-
-      await tester.tap(find.byTooltip('Retry'));
-      await tester.pumpAndSettle();
-
-      expect(calls, 2);
-      verify(() => core.outboundIp(any())).called(2);
+      expect(_colorOf(tester, 'Risky · Residential'), _stopRed);
     });
 
     testWidgets('names its network by ASN when the organization is unknown', (
       tester,
     ) async {
+      _useTallView(tester);
       await tester.pumpWidget(
         _app((_, _) async => _residential.copyWith(organization: null)),
       );
@@ -326,20 +189,23 @@ void main() {
       expect(find.text('AS64500'), findsOneWidget);
     });
 
-    testWidgets('fits a phone', (tester) async {
+    testWidgets('fits a phone, with the run time and no start square', (
+      tester,
+    ) async {
       await tester.pumpWidget(
         _app((_, _) async => _residential, density: DashboardDensity.mobile),
       );
       await tester.pump();
 
+      expect(find.text('United Kingdom'), findsOneWidget);
       expect(find.text(_ip), findsOneWidget);
-      expect(find.text('Residential'), findsOneWidget);
+      expect(find.text('Good'), findsOneWidget);
+      expect(find.text('Run time'), findsOneWidget);
+      expect(find.byType(DashboardStartButton), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('opens its details from the address, not the card', (
-      tester,
-    ) async {
+    testWidgets('opens its details from the address', (tester) async {
       _useTallView(tester);
       await tester.pumpWidget(_app((_, _) async => _residential));
       await tester.pump();
@@ -350,56 +216,10 @@ void main() {
 
       await tester.tap(find.text(_ip));
       await tester.pumpAndSettle();
-
-      expect(find.text('Good'), findsOneWidget);
-      expect(find.text('Residential'), findsNWidgets(2));
-      final organization = tester.widget<RichText>(
-        find.descendant(
-          of: find.text('Example Broadband').last,
-          matching: find.byType(RichText),
-        ),
-      );
-      expect(organization.textAlign, TextAlign.end);
-      expect(find.text('AS64500'), findsOneWidget);
       expect(find.text('iplocate.io'), findsOneWidget);
     });
 
-    testWidgets('lists every source when none found a type and checks again', (
-      tester,
-    ) async {
-      _useTallView(tester);
-      var calls = 0;
-      await tester.pumpWidget(
-        _app((_, _) async {
-          calls++;
-          throw const IpQualityLookupException([
-            (
-              source: IpQualitySource.identMe,
-              status: IpQualitySourceStatus.ipMismatch,
-            ),
-            (
-              source: IpQualitySource.ipLocate,
-              status: IpQualitySourceStatus.rateLimited,
-            ),
-          ]);
-        }),
-      );
-      await tester.pump();
-
-      await tester.tap(find.byTooltip('Outbound IP details'));
-      await tester.pumpAndSettle();
-
-      expect(find.text("Couldn't determine the IP type"), findsOneWidget);
-      expect(find.text('Different outbound IP'), findsOneWidget);
-      expect(find.text('Rate limited'), findsOneWidget);
-
-      await tester.tap(find.byTooltip('Check again'));
-      await tester.pumpAndSettle();
-
-      expect(calls, 2);
-    });
-
-    testWidgets('is masked everywhere once hidden', (tester) async {
+    testWidgets('is masked once hidden', (tester) async {
       _useTallView(tester);
       await tester.pumpWidget(_app((_, _) async => _residential));
       await tester.pump();
@@ -415,12 +235,58 @@ void main() {
       await tester.tap(find.text('Hide IP'));
       await tester.pumpAndSettle();
 
-      expect(find.text(_ip), findsNothing);
-      expect(find.text('*****'), findsNWidgets(2));
-      final container = ProviderScope.containerOf(
-        tester.element(find.byType(CurrentOutboundCard)),
+      expect(
+        find.descendant(
+          of: find.byType(CurrentOutboundCard),
+          matching: find.text('*****'),
+        ),
+        findsOneWidget,
       );
-      expect(container.read(appSettingProvider).hideIp, isTrue);
+      expect(
+        find.descendant(
+          of: find.byType(CurrentOutboundCard),
+          matching: find.text(_ip),
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('a stopped proxy says its traffic goes out directly', (
+      tester,
+    ) async {
+      _useTallView(tester);
+      await tester.pumpWidget(
+        _app((_, _) async => _residential, running: false),
+      );
+      await tester.pump();
+
+      expect(find.text('Not connected'), findsOneWidget);
+      expect(
+        find.text('Traffic goes out directly, not through a proxy'),
+        findsOneWidget,
+      );
+      expect(find.text(_ip), findsNothing);
+      expect(find.text('—'), findsNWidgets(3));
+    });
+
+    testWidgets('a Core that quit is named in red over the retry', (
+      tester,
+    ) async {
+      _useTallView(tester);
+      await tester.pumpWidget(
+        _app(
+          (_, _) async => _residential,
+          core: CoreStatus.disconnected,
+          error: 'Cannot bind the Core communication pipe.',
+        ),
+      );
+      await tester.pump();
+
+      expect(_colorOf(tester, 'Core failed'), _stopRed);
+      final message = find.text('Cannot bind the Core communication pipe.');
+      expect(message, findsOneWidget);
+      expect(tester.widget<Text>(message).maxLines, isNull);
+      expect(find.text('Retry'), findsOneWidget);
     });
 
     ProviderContainer containerOf(WidgetTester tester) =>
@@ -436,101 +302,71 @@ void main() {
       tester,
     ).read(outboundIpProbeProvider).entryOf(routedOutbound).phase;
 
-    Future<void> startProxy(WidgetTester tester) async {
-      start(tester);
-      await tester.pump();
-      await tester.pump(probeMoveSettleDuration);
-      await tester.pump();
-    }
-
-    testWidgets('that fails once keeps checking for a second answer', (
+    testWidgets('that fails as the proxy starts shows as checking', (
       tester,
     ) async {
+      _useTallView(tester);
       final core = _MockCore();
-      var failing = true;
+      var epoch = 1;
       when(() => core.outboundIp(any())).thenAnswer((invocation) async {
         final params =
             invocation.positionalArguments.single as OutboundIpParams;
-        if (params.proxyName != directOutbound && failing) {
-          throw TimeoutException('no answer');
-        }
-        return _address();
+        final failing = params.proxyName != directOutbound && epoch == 1;
+        return failing ? null : _address(coreEpoch: epoch);
       });
       await tester.pumpWidget(_probingApp(core));
       await tester.pump();
       await tester.pump(commonDuration);
-      expect(find.text(_ip), findsOneWidget);
 
-      await startProxy(tester);
-      expect(phaseOf(tester), ProbePhase.probing);
+      start(tester);
+      await tester.pump();
+      await tester.pump(probeSettleDuration);
+      expect(phaseOf(tester), ProbePhase.failed);
       expect(find.text('Check failed'), findsNothing);
-      expect(find.byType(SkeletonText), findsNWidgets(2));
+      expect(find.byType(SkeletonText), findsOneWidget);
 
-      failing = false;
-      await tester.pump(probeConfirmDelay);
+      epoch = 2;
+      containerOf(tester)
+          .read(routeTrackerProvider.notifier)
+          .applySnapshot(const RouteSnapshot(coreEpoch: 2, routeVersion: 1));
+      await tester.pump(probeSettleDuration);
       await tester.pumpAndSettle();
       await tester.pump(const Duration(milliseconds: 700));
       expect(find.text(_ip), findsOneWidget);
       expect(find.byType(SkeletonText), findsNothing);
     });
 
-    testWidgets('that fails twice is shown, then asked again behind it', (
+    testWidgets('that fails past the start is shown, then checked again', (
       tester,
     ) async {
+      _useTallView(tester);
       final core = _MockCore();
       final asked = <String>[];
-      const failing = true;
       when(() => core.outboundIp(any())).thenAnswer((invocation) async {
         final params =
             invocation.positionalArguments.single as OutboundIpParams;
         asked.add(params.proxyName);
-        if (params.proxyName != directOutbound && failing) {
-          throw TimeoutException('no answer');
-        }
-        return _address();
+        return params.proxyName == directOutbound ? _address() : null;
       });
       await tester.pumpWidget(_probingApp(core));
       await tester.pump();
       await tester.pump(commonDuration);
 
-      await startProxy(tester);
-      await tester.pump(probeConfirmDelay);
-      await tester.pumpAndSettle();
-      expect(find.text('Check failed'), findsOneWidget);
-      expect(find.text('Tap the icon to retry'), findsOneWidget);
-      expect(asked, [directOutbound, routedOutbound, routedOutbound]);
-
-      await tester.tap(find.byTooltip('Retry'));
+      start(tester);
       await tester.pump();
-      expect(asked, hasLength(4));
-      await tester.pumpAndSettle();
+      await tester.pump(probeSettleDuration);
+      expect(phaseOf(tester), ProbePhase.failed);
+      expect(find.text('Check failed'), findsNothing);
+
+      await tester.pump(const Duration(seconds: 5));
       expect(find.text('Check failed'), findsOneWidget);
-
-      await tester.pump(const Duration(minutes: 1));
-      expect(asked, hasLength(4));
-    });
-
-    testWidgets('that timed out is shown without a second attempt', (
-      tester,
-    ) async {
-      final core = _MockCore();
-      when(() => core.outboundIp(any())).thenAnswer((invocation) async {
-        final params =
-            invocation.positionalArguments.single as OutboundIpParams;
-        return params.proxyName == directOutbound
-            ? _address()
-            : const OutboundIpResult(
-                error: 'timeout',
-                coreEpoch: 1,
-                routeVersion: 1,
-              );
-      });
-      await tester.pumpWidget(_probingApp(core));
+      final before = asked.length;
+      await tester.tap(find.text('Retry'));
       await tester.pump();
-      await tester.pump(commonDuration);
-
-      await startProxy(tester);
-      await tester.pump(commonDuration);
+      expect(asked.length, before + 1);
+      expect(asked.last, routedOutbound);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 700));
       expect(find.text('Check failed'), findsOneWidget);
     });
   });
@@ -541,10 +377,12 @@ void main() {
     ProviderContainer containerWith({
       List<Profile> profiles = const [_profile],
       bool suspended = false,
+      CoreStatus core = CoreStatus.connected,
     }) => ProviderContainer(
       overrides: [
         initProvider.overrideWithBuild((_, _) => true),
         profilesProvider.overrideWithValue(profiles),
+        coreStatusProvider.overrideWithBuild((_, _) => core),
         outboundIpProbeProvider.overrideWith(_Ips.new),
         ipQualityProvider.overrideWith((_, _) async => _residential),
         setupActionProvider.overrideWith(_RecordingSetupAction.new),
@@ -554,53 +392,69 @@ void main() {
 
     tearDown(() => container.dispose());
 
-    Future<void> pumpCard(
-      WidgetTester tester, {
-      DashboardDensity density = DashboardDensity.standard,
-      bool glass = false,
-    }) async {
+    Future<void> pumpCard(WidgetTester tester) async {
+      _useTallView(tester);
       globalState.container = container;
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: TestApp(
-            child: LiquidGlassScope(
-              enabled: glass,
-              child: _card(density: density),
-            ),
-          ),
+          child: TestApp(locale: const Locale('en'), child: _card()),
         ),
       );
       await tester.pump();
     }
 
-    Finder startButton() =>
-        find.byWidgetPredicate((widget) => widget is PressRegion).last;
+    Finder press() => find.descendant(
+      of: find.byType(DashboardStartButton),
+      matching: find.byType(InkResponse),
+    );
+
+    Color? fillOf(WidgetTester tester) {
+      final block = tester.widget<AnimatedContainer>(
+        find.descendant(
+          of: find.byType(DashboardStartButton),
+          matching: find.byType(AnimatedContainer),
+        ),
+      );
+      return (block.decoration! as ShapeDecoration).color;
+    }
 
     testWidgets('dispatches each toggle through the shared running state', (
       tester,
     ) async {
       container = containerWith();
       container.read(runTimeProvider.notifier).value = 1;
-      container.read(coreStatusProvider.notifier).value = CoreStatus.connected;
       await pumpCard(tester);
       final action =
           container.read(setupActionProvider.notifier) as _RecordingSetupAction;
 
-      await tester.tap(startButton());
+      await tester.tap(press());
       expect(action.requests, [false]);
       expect(container.read(isStartProvider), isFalse);
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Start'), findsOneWidget);
+      expect(find.text('Start'), findsOneWidget);
 
-      await tester.tap(startButton());
+      await tester.tap(press());
       expect(action.requests, [false, true]);
-      expect(container.read(isStartProvider), isTrue);
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Stop'), findsOneWidget);
+      expect(find.text('Stop'), findsOneWidget);
     });
 
-    testWidgets('a suspended tunnel swaps in the Wi-Fi off glyph and says so', (
+    testWidgets('is the one red square while running, in white type', (
+      tester,
+    ) async {
+      container = containerWith();
+      container.read(runTimeProvider.notifier).value = 1;
+      await pumpCard(tester);
+      await tester.pumpAndSettle();
+
+      final rect = tester.getRect(find.byType(DashboardStartButton));
+      expect(rect.width, closeTo(rect.height, 0.01));
+      expect(fillOf(tester), _stopRed);
+      expect(_colorOf(tester, 'Stop'), Colors.white);
+    });
+
+    testWidgets('stays a red stop while a suspended tunnel waits', (
       tester,
     ) async {
       container = containerWith(suspended: true);
@@ -608,47 +462,30 @@ void main() {
       await pumpCard(tester);
       await tester.pumpAndSettle();
 
-      final context = tester.element(find.byType(CurrentOutboundCard));
+      expect(find.text('Stop'), findsOneWidget);
+      expect(fillOf(tester), _stopRed);
       expect(
-        find.byTooltip(context.appLocalizations.suspended),
+        find.text('The network dropped. Proxying resumes once it is back.'),
         findsOneWidget,
       );
-      expect(find.text(context.appLocalizations.suspended), findsOneWidget);
-      expect(find.byGlyph(AppGlyphs.wifiOff), findsOneWidget);
     });
 
-    testWidgets('swells under a press and on glass bends within its shape', (
+    testWidgets('outlines itself and waits while the Core starts', (
       tester,
     ) async {
-      container = containerWith();
-      container.read(runTimeProvider.notifier).value = 1;
-      await pumpCard(tester, glass: true);
-      await tester.pumpAndSettle();
-      final glass = tester.widget<LiquidGlass>(
-        find.descendant(of: startButton(), matching: find.byType(LiquidGlass)),
-      );
-      expect(glass.clipper, isNotNull);
+      container = containerWith(core: CoreStatus.connecting);
+      await pumpCard(tester);
 
-      final press = find.descendant(
-        of: startButton(),
-        matching: find.byType(ElasticPress),
-      );
-      final gesture = await tester.startGesture(
-        tester.getCenter(startButton()),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(tester.renderObject(press).debugLayer, isA<TransformLayer>());
-      await gesture.cancel();
-      await tester.pumpAndSettle();
+      expect(find.text('Wait'), findsOneWidget);
+      expect(tester.widget<InkResponse>(press()).onTap, isNull);
     });
 
     testWidgets('is off without a profile', (tester) async {
       container = containerWith(profiles: const []);
-      await pumpCard(tester, density: DashboardDensity.mobile);
+      await pumpCard(tester);
 
-      final toggle = tester.widget<PressRegion>(startButton());
-      expect(toggle.onTap, isNull);
+      expect(find.text('No profile'), findsOneWidget);
+      expect(tester.widget<InkResponse>(press()).onTap, isNull);
       expect(tester.takeException(), isNull);
     });
   });

@@ -1,22 +1,28 @@
-import 'package:fl_clash/common/app_localizations.dart';
+import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_app.dart';
-import '../helpers/host_scaffold.dart';
 
 void main() {
   testWidgets('hides expiry when both values do not fit', (tester) async {
     const trafficLabel = '1KB / 1GB';
 
     await tester.pumpWidget(
-      HostApp(
+      MaterialApp(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          AppUiLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.delegate.supportedLocales,
         builder: (context, child) {
           return wrapAppScopes(context, child!);
         },
-        home: const HostScaffold(
+        home: const Scaffold(
           body: SizedBox(
             width: 120,
             child: SubscriptionInfoView(
@@ -46,9 +52,15 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      HostApp(
+      MaterialApp(
         builder: (context, child) => wrapAppScopes(context, child!),
-        home: const HostScaffold(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          AppUiLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.delegate.supportedLocales,
+        home: const Scaffold(
           body: SizedBox(
             width: 300,
             child: SubscriptionInfoView(
@@ -77,11 +89,17 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      HostApp(
+      MaterialApp(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          AppUiLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.delegate.supportedLocales,
         builder: (context, child) {
           return wrapAppScopes(context, child!);
         },
-        home: const HostScaffold(
+        home: const Scaffold(
           body: SubscriptionInfoDetailView(
             subscriptionInfo: SubscriptionInfo(
               upload: 1024,
@@ -94,7 +112,7 @@ void main() {
       ),
     );
 
-    final appLocalizations = currentAppLocalizations;
+    final appLocalizations = AppLocalizations.current;
     expect(find.text(appLocalizations.trafficUsage), findsOneWidget);
     expect(find.text(appLocalizations.usedTraffic), findsOneWidget);
     expect(find.text(appLocalizations.totalTraffic), findsOneWidget);

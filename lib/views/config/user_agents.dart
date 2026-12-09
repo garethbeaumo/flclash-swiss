@@ -3,7 +3,7 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 List<String> _visibleUserAgents(List<String> saved, String? selected) =>
@@ -99,17 +99,17 @@ class _UserAgentsViewState extends ConsumerState<UserAgentsView> {
     }
   }
 
-  List<PopupMenuItem> _buildMenuItems(String userAgent) {
+  List<CommonPopupMenuItem> _buildMenuItems(String userAgent) {
     final appLocalizations = context.appLocalizations;
     return [
-      PopupMenuItem(
+      CommonPopupMenuItem(
         glyph: AppGlyphs.edit,
         label: appLocalizations.edit,
         onPressed: () {
           _handleEdit(userAgent);
         },
       ),
-      PopupMenuItem(
+      CommonPopupMenuItem(
         danger: true,
         glyph: AppGlyphs.delete,
         label: appLocalizations.delete,
@@ -159,7 +159,7 @@ class _UserAgentsViewState extends ConsumerState<UserAgentsView> {
       patchClashConfigProvider.select((state) => state.globalUa),
     );
     final entries = _visibleUserAgents(userAgents, selected);
-    return Scaffold(
+    return CommonScaffold(
       canSort: entries.length > 1,
       title: appLocalizations.userAgent,
       actions: [
@@ -169,13 +169,12 @@ class _UserAgentsViewState extends ConsumerState<UserAgentsView> {
           icon: const GlyphIcon(AppGlyphs.addCircle),
         ),
       ],
-      body: PrismReorderableListView(
-        padding: context.listInsets
-            .page(top: 16, bottom: 16)
-            .copyWith(
-              top: context.contentTopPadding,
-              bottom: 16 + context.bottomInset,
-            ),
+      body: ReorderableListView.builder(
+        padding: const EdgeInsets.all(16).copyWith(
+          top: context.contentTopPadding,
+          bottom: 16 + context.bottomInset,
+        ),
+        buildDefaultDragHandles: false,
         header: ItemPositionProvider(
           position: ItemPosition.get(0, entries.length + 1),
           child: _UserAgentItem(
@@ -220,11 +219,10 @@ class _UserAgentItem extends StatelessWidget {
   Widget build(BuildContext context) {
     return DecorationListItem(
       isSelected: isSelected,
-      contentPadding: EdgeInsetsDirectional.only(
-        start: context.listInsets.leading,
-        end: SortableItem.maybeOf(context) == null
-            ? context.listInsets.trailing
-            : 0,
+      horizontalTitleGap: 8,
+      contentPadding: EdgeInsets.only(
+        left: 14,
+        right: SortableItem.maybeOf(context) == null ? 16 : 0,
       ),
       leading: SizedBox.square(
         dimension: 24,

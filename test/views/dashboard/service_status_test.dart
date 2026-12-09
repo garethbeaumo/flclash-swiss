@@ -21,14 +21,14 @@ import 'package:fl_clash/views/dashboard/widgets/card.dart';
 import 'package:fl_clash/views/dashboard/widgets/service_status.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
 
 import '../../helpers/glyph_finders.dart';
 import '../../helpers/test_app.dart';
-import '../../helpers/host_scaffold.dart';
+import '../../helpers/tooltip.dart';
 
 class _MockCore extends Mock implements CoreHandlerInterface {}
 
@@ -57,6 +57,16 @@ OutboundIpResult _address(String ip, String country) => OutboundIpResult(
   routeVersion: 1,
 );
 
+Finder get _serviceHeader => find.descendant(
+  of: find.byType(ServiceStatusCard),
+  matching: find.byWidgetPredicate(
+    (widget) =>
+        widget is Semantics &&
+        widget.properties.button == true &&
+        widget.properties.label == 'Service status',
+  ),
+);
+
 void main() {
   setUpAll(() {
     registerFallbackValue(const ServiceCheckParams(timeout: 0));
@@ -65,7 +75,10 @@ void main() {
 
   late _MockCore core;
 
-  setUp(() => core = _MockCore());
+  setUp(() {
+    core = _MockCore();
+    when(() => core.watchRoute(any())).thenAnswer((_) async => null);
+  });
 
   void answer(
     FutureOr<List<ServiceCheckItem>> Function(ServiceCheckParams params) check,
@@ -77,7 +90,7 @@ void main() {
   }
 
   Widget app({
-    FutureOr<OutboundIpResult> Function(OutboundIpParams params)? outboundIp,
+    FutureOr<OutboundIpResult?> Function(OutboundIpParams params)? outboundIp,
     bool started = true,
     AppSettingProps settings = const AppSettingProps(),
     double width = 360,
@@ -87,7 +100,7 @@ void main() {
     IpQuality? ipQuality,
   }) {
     when(() => core.outboundIp(any())).thenAnswer((invocation) async {
-      if (outboundIp == null) return Completer<OutboundIpResult>().future;
+      if (outboundIp == null) return Completer<OutboundIpResult?>().future;
       return outboundIp(
         invocation.positionalArguments.single as OutboundIpParams,
       );
@@ -115,7 +128,7 @@ void main() {
               : Completer<IpQuality>().future,
         ),
       ],
-      child: HostScaffold(
+      child: Scaffold(
         body: Center(
           child: SizedBox(
             width: width,
@@ -131,9 +144,9 @@ void main() {
     );
   }
 
-  /// A phone card shows the first two enabled services.
+  /// The card shows the first three enabled services.
   final shownIds = [
-    for (final target in ServiceTarget.values.take(2)) target.id,
+    for (final target in ServiceTarget.values.take(3)) target.id,
   ];
 
   AppSettingProps only(List<ServiceTarget> targets) => AppSettingProps(
@@ -171,10 +184,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(SkeletonText), findsNothing);
     expect(find.text('123 ms'), findsOneWidget);
-    expect(find.text('All available'), findsOneWidget);
+    expect(find.text(ServiceTarget.google.label), findsOneWidget);
   });
 
-  testWidgets('a phone card checks the first two services, and only those', (
+  testWidgets('the card checks the first three services, and only those', (
     tester,
   ) async {
     final asked = <String>[];
@@ -189,15 +202,15 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(asked, unorderedEquals(shownIds));
-    for (final target in ServiceTarget.values.take(2)) {
+    for (final target in ServiceTarget.values.take(3)) {
       expect(tile(target), findsOneWidget);
     }
-    expect(tile(ServiceTarget.values[2]), findsNothing);
-    expect(find.text('45 ms'), findsNWidgets(2));
-    expect(find.text(ServiceTarget.google.label), findsNothing);
+    expect(tile(ServiceTarget.values[3]), findsNothing);
+    expect(find.text('45 ms'), findsNWidgets(3));
+    expect(find.text(ServiceTarget.google.label), findsOneWidget);
   });
 
-  testWidgets('a desktop card checks the first four services', (tester) async {
+  testWidgets('a desktop card checks the first three services', (tester) async {
     final asked = <String>[];
     answer((params) {
       asked.addAll(params.names);
@@ -208,22 +221,24 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(asked.toSet(), {
-      for (final target in ServiceTarget.values.take(4)) target.id,
-    });
-    expect(find.byTooltip('Check all'), findsOneWidget);
+    expect(
+      asked,
+      unorderedEquals([
+        for (final target in ServiceTarget.values.take(3)) target.id,
+      ]),
+    );
+    expect(findTooltip('Check all'), findsNothing);
     expect(find.text('Check all'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  Rect cellOf(WidgetTester tester, ServiceTarget target) => tester.getRect(
-    find.descendant(of: tile(target), matching: find.byType(DashboardBlock)),
-  );
+  Rect cellOf(WidgetTester tester, ServiceTarget target) =>
+      tester.getRect(tile(target));
 
   double rowWidth(WidgetTester tester) =>
       tester.getSize(find.byType(DashboardCardHeader)).width;
 
-  testWidgets('a lone last service takes the whole row', (tester) async {
+  testWidgets('every service takes the whole row', (tester) async {
     answer((_) => const []);
     final [first, second, third, ...] = ServiceTarget.values;
     await tester.pumpWidget(
@@ -235,7 +250,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(cellOf(tester, first).width, lessThan(rowWidth(tester) / 2));
+    expect(cellOf(tester, first).width, rowWidth(tester));
     expect(cellOf(tester, third).width, rowWidth(tester));
   });
 
@@ -255,7 +270,7 @@ void main() {
       app(
         width: 212,
         density: DashboardDensity.standard,
-        body: const ServiceStatusCard(columns: 1),
+        body: const ServiceStatusCard(),
       ),
     );
     await tester.pumpAndSettle();
@@ -264,62 +279,28 @@ void main() {
     expect(cellOf(tester, first).left, cellOf(tester, second).left);
     expect(cellOf(tester, second).top, greaterThan(cellOf(tester, first).top));
     expect(cellOf(tester, first).width, rowWidth(tester));
-    expect(find.byTooltip('Check all'), findsNothing);
-    expect(find.byType(DashboardChip), findsNothing);
+    expect(findTooltip('Check all'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a desktop card grows a single row of services into tiles', (
+  testWidgets('service rows align their names with their latency', (
     tester,
   ) async {
     answer((_) => const []);
     final [first, second, ...] = ServiceTarget.values;
     await tester.pumpWidget(
-      app(
-        settings: only([first, second]),
-        width: 320,
-        density: DashboardDensity.standard,
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    Rect cell(ServiceTarget target) => cellOf(tester, target);
-    expect(cell(first).top, cell(second).top);
-    expect(cell(first).height, 46 * 2 + 8);
-    expect(
-      cell(second).right - cell(first).left,
-      closeTo(rowWidth(tester), 0.01),
-    );
-    expect(
-      tester
-          .getTopLeft(
-            find.descendant(of: tile(first), matching: find.byType(Text)),
-          )
-          .dy,
-      greaterThan(cell(first).center.dy),
-    );
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('the desktop header buttons stay round', (tester) async {
-    answer((_) => const []);
-    await tester.pumpWidget(
       app(width: 320, density: DashboardDensity.standard),
     );
     await tester.pumpAndSettle();
-
-    final button = tester.getSize(
-      find.ancestor(
-        of: find.byTooltip('Check all'),
-        matching: find.byType(IconButton),
-      ),
-    );
-    expect(button.width, button.height);
+    final firstRow = cellOf(tester, first);
+    final secondRow = cellOf(tester, second);
+    expect(firstRow.left, secondRow.left);
+    expect(firstRow.width, rowWidth(tester));
+    expect(secondRow.top, greaterThan(firstRow.bottom));
+    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a problem keeps its place and counts in the verdict', (
-    tester,
-  ) async {
+  testWidgets('a problem keeps its row and exposes its status', (tester) async {
     answer(
       (params) => [
         for (final name in params.names)
@@ -337,18 +318,13 @@ void main() {
 
     final google = tester.getTopLeft(tile(ServiceTarget.google));
     final github = tester.getTopLeft(tile(ServiceTarget.github));
-    expect(google.dx, lessThan(github.dx));
-    expect(google.dy, github.dy);
+    expect(google.dx, github.dx);
+    expect(google.dy, lessThan(github.dy));
     expect(find.text('Region not supported'), findsOneWidget);
     expect(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is Tooltip &&
-            widget.message == 'Google\nRegion not supported',
-      ),
-      findsOneWidget,
+      tester.widget<Semantics>(tile(ServiceTarget.google)).properties.value,
+      'Region not supported',
     );
-    expect(find.text('1 issue'), findsOneWidget);
     expect(find.text('All available'), findsNothing);
   });
 
@@ -371,7 +347,7 @@ void main() {
 
   Future<Finder> openCheckedSheet(
     WidgetTester tester, {
-    required FutureOr<OutboundIpResult> Function(OutboundIpParams params)
+    required FutureOr<OutboundIpResult?> Function(OutboundIpParams params)
     outboundIp,
   }) async {
     answer(
@@ -388,9 +364,9 @@ void main() {
     await tester.pumpWidget(app(outboundIp: outboundIp));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(ServiceStatusCard));
+    await tester.tap(_serviceHeader);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Check all'));
+    await tester.tap(findTooltip('Check all'));
     await tester.pumpAndSettle();
     return find.byType(ServiceStatusSheet);
   }
@@ -423,7 +399,7 @@ void main() {
     },
   );
 
-  testWidgets('an address in the sheet opens its quality as its next page', (
+  testWidgets('an address in the sheet opens its quality as a page of it', (
     tester,
   ) async {
     final sheet = await openCheckedSheet(
@@ -439,20 +415,18 @@ void main() {
     await tester.pump(commonDuration * 2);
     final title = find.text('Outbound IP');
     expect(title, findsOneWidget);
-    expect(
-      find.byType(ServiceStatusSheet, skipOffstage: false),
-      findsOneWidget,
-    );
+    expect(find.byType(ServiceStatusSheet), findsNothing);
     expect(
       Navigator.of(tester.element(title)).widget,
       isA<SheetPagesNavigator>(),
     );
 
-    await tester.tap(find.byTooltip('Back').hitTestable());
+    await tester.tap(findTooltip('Back'));
     await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(commonDuration * 2);
     expect(find.byType(ServiceStatusSheet), findsOneWidget);
     expect(title, findsNothing);
+    await tester.pump(const Duration(seconds: 1));
   });
 
   const quality = IpQuality(
@@ -484,7 +458,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.byType(ServiceStatusCard));
+        await tester.tap(_serviceHeader);
         await tester.pumpAndSettle();
         final sheet = find.byType(ServiceStatusSheet);
         double height() => tester.getSize(find.byType(PagedSheet)).height;
@@ -500,10 +474,7 @@ void main() {
         for (var i = 1; i < heights.length; i++) {
           expect(heights[i], lessThanOrEqualTo(heights[i - 1]));
         }
-        expect(
-          tester.getRect(find.byType(PagedSheet)).top,
-          moreOrLessEquals(800 * (1 - snapSheetDetents.first)),
-        );
+        expect(heights.last, 800 * snapSheetDetents.first);
 
         await tester.pumpWidget(const SizedBox());
         await tester.pump(const Duration(seconds: 1));
@@ -529,7 +500,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(ServiceStatusCard));
+      await tester.tap(_serviceHeader);
       await tester.pumpAndSettle();
       await tester.tap(find.text('\u{1F1FA}\u{1F1F8}').first);
       await tester.pump();
@@ -539,7 +510,7 @@ void main() {
             find
                 .ancestor(
                   of: find.text('Outbound IP'),
-                  matching: find.byType(Scaffold),
+                  matching: find.byType(CommonScaffold),
                 )
                 .first,
           )
@@ -554,56 +525,10 @@ void main() {
     expect(await heightOf(quality), loading);
   });
 
-  testWidgets(
-    'a sheet row shows the address its service saw over the node\'s',
-    (tester) async {
-      final outboundIps = <String>[];
-      answer(
-        (params) => [
-          for (final name in params.names)
-            ServiceCheckItem(
-              name: name,
-              status: ServiceProbeStatus.available.id,
-              chains: const ['HK-01'],
-              region: name == ServiceTarget.claude.id ? 'US' : 'JP',
-              ip: name == ServiceTarget.claude.id ? '198.51.100.9' : '',
-              checkedAt: 1700000000000,
-              coreEpoch: 1,
-              routeVersion: 1,
-            ),
-        ],
-      );
-      await tester.pumpWidget(
-        app(
-          outboundIp: (params) {
-            outboundIps.add(params.proxyName);
-            return _address('203.0.113.7', 'SG');
-          },
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byType(ServiceStatusCard));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Check all'));
-      await tester.pumpAndSettle();
-      final sheet = find.byType(ServiceStatusSheet);
-      Finder inSheet(String text) =>
-          find.descendant(of: sheet, matching: find.text(text));
-
-      expect(inSheet('198.51.100.9'), findsOneWidget);
-      expect(inSheet('\u{1F1FA}\u{1F1F8}'), findsOneWidget);
-      expect(inSheet('203.0.113.7'), findsWidgets);
-      expect(outboundIps, ['HK-01']);
-    },
-  );
-
   testWidgets('a sheet row falls back to the node without an address', (
     tester,
   ) async {
-    final sheet = await openCheckedSheet(
-      tester,
-      outboundIp: (_) => throw TimeoutException('no answer'),
-    );
+    final sheet = await openCheckedSheet(tester, outboundIp: (_) => null);
 
     expect(
       find.descendant(of: sheet, matching: find.text('HK-01')),
@@ -629,7 +554,7 @@ void main() {
     await tester.pumpWidget(app());
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(ServiceStatusCard));
+    await tester.tap(_serviceHeader);
     await tester.pumpAndSettle();
 
     expect(find.byType(ServiceStatusSheet), findsOneWidget);
@@ -650,20 +575,23 @@ void main() {
       findsNWidgets(shownIds.length),
     );
     expect(
-      find.text(DateTime.fromMillisecondsSinceEpoch(1700000000000).showTime),
+      find.text(
+        DateTime.fromMillisecondsSinceEpoch(1700000000000).showTime.trim(),
+      ),
       findsNothing,
     );
-    final list = tester.widget<SliverPrismList>(
+    final list = tester.widget<SliverList>(
       find.descendant(
         of: find.byType(ServiceStatusSheet),
-        matching: find.byType(SliverPrismList),
+        matching: find.byType(SliverList),
       ),
     );
-    expect(list.itemCount, ServiceTarget.values.length);
+    final delegate = list.delegate as SliverChildBuilderDelegate;
+    expect(delegate.childCount, ServiceTarget.values.length);
     for (final tooltip in ['Check all', 'Manage services']) {
       expect(
         find.ancestor(
-          of: find.byTooltip(tooltip),
+          of: findTooltip(tooltip),
           matching: find.descendant(
             of: find.byType(AppBar),
             matching: find.byType(TonalButtonGroup),
@@ -689,16 +617,16 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(ServiceStatusCard));
+    await tester.tap(_serviceHeader);
     await tester.pumpAndSettle();
 
     final sheet = tester.getSize(find.byType(ServiceStatusSheet)).height;
-    final row = tester.getSize(find.byType(ListRow)).height;
+    final row = tester.getSize(find.byType(ListTile)).height;
     expect(sheet, lessThan(sheetAppBarHeight + row * 3));
   });
 
   Finder checkAllButton() => find.ancestor(
-    of: find.byTooltip('Check all'),
+    of: findTooltip('Check all'),
     matching: find.byType(IconButton),
   );
 
@@ -717,7 +645,7 @@ void main() {
     });
     await tester.pumpWidget(app());
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(ServiceStatusCard));
+    await tester.tap(_serviceHeader);
     await tester.pumpAndSettle();
     expect(asked.expand((names) => names), unorderedEquals(shownIds));
 
@@ -746,7 +674,7 @@ void main() {
     });
     await tester.pumpWidget(app());
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(ServiceStatusCard));
+    await tester.tap(_serviceHeader);
     await tester.pumpAndSettle();
 
     await tester.tap(
@@ -807,10 +735,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(ServiceStatusCard));
+    await tester.tap(_serviceHeader);
     await tester.pumpAndSettle();
 
-    final row = find.widgetWithText(ListRow, ServiceTarget.claude.label);
+    final row = find.widgetWithText(ListTile, ServiceTarget.claude.label);
     await tester.ensureVisible(row);
     await tester.pumpAndSettle();
     final unchecked = tester.getSize(row).height;
@@ -835,7 +763,7 @@ void main() {
     answer((params) => const []);
     await tester.pumpWidget(app(started: false));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(ServiceStatusCard));
+    await tester.tap(_serviceHeader);
     await tester.pumpAndSettle();
 
     final rows = tester.widgetList<DecorationListItem>(
@@ -854,15 +782,15 @@ void main() {
   ).read(appSettingProvider);
 
   Future<void> openManage(WidgetTester tester) async {
-    await tester.tap(find.byType(ServiceStatusCard));
+    await tester.tap(_serviceHeader);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Manage services'));
+    await tester.tap(findTooltip('Manage services'));
     await tester.pumpAndSettle();
   }
 
   Finder switchOf(ServiceTarget target) => find.descendant(
     of: find.widgetWithText(DecorationListItem, target.label),
-    matching: find.byType(Switch),
+    matching: find.byType(CommonSwitch),
   );
 
   testWidgets('the tile and the sheet follow the saved order', (tester) async {
@@ -883,13 +811,13 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(asked, ['claude', 'google']);
+    expect(asked, ['claude', 'google', 'youtube']);
     expect(
-      tester.getCenter(tile(ServiceTarget.claude)).dx,
-      lessThan(tester.getCenter(tile(ServiceTarget.google)).dx),
+      tester.getCenter(tile(ServiceTarget.claude)).dy,
+      lessThan(tester.getCenter(tile(ServiceTarget.google)).dy),
     );
 
-    await tester.tap(find.byType(ServiceStatusCard));
+    await tester.tap(_serviceHeader);
     await tester.pumpAndSettle();
     final labels = tester
         .widgetList<Text>(
@@ -924,12 +852,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(settingsOf(tester).disabledServices, ['youtube']);
 
-    await tester.tap(find.byTooltip('Back'));
+    await tester.tap(findTooltip('Back'));
     await tester.pumpAndSettle();
     expect(find.byType(ServiceStatusSheet), findsOneWidget);
     expect(find.text(ServiceTarget.youtube.label), findsNothing);
 
-    await tester.tap(find.byTooltip('Close'));
+    await tester.tap(findTooltip('Close'));
     await tester.pumpAndSettle();
     expect(find.byType(ServiceStatusSheet), findsNothing);
     expect(find.byType(ServiceStatusCard), findsOneWidget);
@@ -949,46 +877,47 @@ void main() {
       of: find.widgetWithText(DecorationListItem, target.label),
       matching: find.text('Shown on the dashboard'),
     );
-    for (final target in [ServiceTarget.google, ServiceTarget.youtube]) {
+    for (final target in [
+      ServiceTarget.google,
+      ServiceTarget.youtube,
+      ServiceTarget.chatgpt,
+    ]) {
       expect(marked(target), findsOneWidget, reason: target.label);
     }
-    for (final target in [
-      ServiceTarget.github,
-      ServiceTarget.chatgpt,
-      ServiceTarget.claude,
-    ]) {
+    for (final target in [ServiceTarget.github, ServiceTarget.claude]) {
       expect(marked(target), findsNothing, reason: target.label);
     }
   });
 
-  testWidgets('the manage page follows the card as its columns change', (
-    tester,
-  ) async {
-    answer((params) => const []);
-    final columns = ValueNotifier(2);
-    addTearDown(columns.dispose);
-    await tester.pumpWidget(
-      app(
-        width: 320,
-        density: DashboardDensity.standard,
-        body: ValueListenableBuilder(
-          valueListenable: columns,
-          builder: (_, columns, _) => ServiceStatusCard(columns: columns),
+  testWidgets(
+    'the manage page preserves shown markers when the card rebuilds',
+    (tester) async {
+      answer((params) => const []);
+      final columns = ValueNotifier(2);
+      addTearDown(columns.dispose);
+      await tester.pumpWidget(
+        app(
+          width: 320,
+          density: DashboardDensity.standard,
+          body: ValueListenableBuilder(
+            valueListenable: columns,
+            builder: (_, columns, _) => const ServiceStatusCard(),
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Service status'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Manage services'));
-    await tester.pumpAndSettle();
-    final marked = find.text('Shown on the dashboard');
-    expect(marked, findsNWidgets(4));
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(_serviceHeader);
+      await tester.pumpAndSettle();
+      await tester.tap(findTooltip('Manage services'));
+      await tester.pumpAndSettle();
+      final marked = find.text('Shown on the dashboard');
+      expect(marked, findsNWidgets(3));
 
-    columns.value = 1;
-    await tester.pumpAndSettle();
-    expect(marked, findsNWidgets(2));
-  });
+      columns.value = 1;
+      await tester.pumpAndSettle();
+      expect(marked, findsNWidgets(3));
+    },
+  );
 
   testWidgets('the last enabled service cannot be turned off', (tester) async {
     answer((params) => const []);
@@ -1006,11 +935,11 @@ void main() {
     await openManage(tester);
 
     expect(
-      tester.widget<Switch>(switchOf(ServiceTarget.google)).onChanged,
+      tester.widget<CommonSwitch>(switchOf(ServiceTarget.google)).onChanged,
       isNull,
     );
     expect(
-      tester.widget<Switch>(switchOf(ServiceTarget.github)).onChanged,
+      tester.widget<CommonSwitch>(switchOf(ServiceTarget.github)).onChanged,
       isNotNull,
     );
   });
@@ -1071,7 +1000,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tile(ServiceTarget.google), findsNothing);
-    expect(asked.skip(2), [ServiceTarget.values[2].id]);
+    expect(asked.skip(3), [ServiceTarget.values[3].id]);
   });
 
   testWidgets('an unexpected error shows the check as failed', (tester) async {
@@ -1112,25 +1041,19 @@ void main() {
     tester,
   ).read(serviceStatusProvider).entryOf(ServiceTarget.google).phase;
 
-  Future<void> start(WidgetTester tester) async {
-    setStarted(tester, true);
-    await tester.pump();
-    await tester.pump(probeMoveSettleDuration);
-    await tester.pump();
-  }
-
-  testWidgets('a check that fails once keeps checking for a second answer', (
+  testWidgets('a check that fails as the proxy starts shows as checking', (
     tester,
   ) async {
-    var failing = true;
+    var epoch = 1;
     answer(
       (params) => [
         for (final name in params.names)
           _item(
             name,
-            params.proxyName == directOutbound || !failing
+            params.proxyName == directOutbound || epoch > 1
                 ? ServiceProbeStatus.available
                 : ServiceProbeStatus.failed,
+            coreEpoch: epoch,
           ),
       ],
     );
@@ -1139,65 +1062,24 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await start(tester);
-    expect(checkPhase(tester), ProbePhase.probing);
+    setStarted(tester, true);
+    await tester.pump();
+    await tester.pump(probeSettleDuration);
+    expect(checkPhase(tester), ProbePhase.failed);
     expect(find.text('Check failed'), findsNothing);
     expect(find.byType(SkeletonText), findsWidgets);
 
-    failing = false;
-    await tester.pump(probeConfirmDelay);
+    epoch = 2;
+    containerOf(tester)
+        .read(routeTrackerProvider.notifier)
+        .applySnapshot(const RouteSnapshot(coreEpoch: 2, routeVersion: 1));
+    await tester.pump(probeSettleDuration);
     await tester.pump(commonDuration);
     expect(find.text('Available'), findsOneWidget);
     expect(find.byType(SkeletonText), findsNothing);
   });
 
-  testWidgets('a displayed failure stays visible until its recheck recovers', (
-    tester,
-  ) async {
-    final recovery = Completer<List<ServiceCheckItem>>();
-    final asked = <String>[];
-    answer((params) {
-      asked.add(params.proxyName);
-      if (asked.length == 4) return recovery.future;
-      return [
-        for (final name in params.names)
-          _item(
-            name,
-            params.proxyName == directOutbound
-                ? ServiceProbeStatus.available
-                : ServiceProbeStatus.failed,
-          ),
-      ];
-    });
-    await tester.pumpWidget(
-      app(started: false, settings: only([ServiceTarget.google])),
-    );
-    await tester.pumpAndSettle();
-
-    await start(tester);
-    await tester.pump(probeConfirmDelay);
-    await tester.pump(commonDuration);
-    expect(find.text('Check failed'), findsOneWidget);
-    expect(asked, [directOutbound, routedOutbound, routedOutbound]);
-
-    await tester.pump(const Duration(minutes: 1));
-    expect(asked, [
-      directOutbound,
-      routedOutbound,
-      routedOutbound,
-      routedOutbound,
-    ]);
-    expect(find.text('Check failed'), findsOneWidget);
-    recovery.complete([_item('google', ServiceProbeStatus.available)]);
-    await tester.pumpAndSettle();
-    expect(find.text('Available'), findsOneWidget);
-    await tester.pump(const Duration(minutes: 6));
-    expect(asked, hasLength(4));
-  });
-
-  testWidgets('a check that timed out is shown without a second attempt', (
-    tester,
-  ) async {
+  testWidgets('a failure that outlasts the start is shown', (tester) async {
     answer(
       (params) => [
         for (final name in params.names)
@@ -1205,7 +1087,7 @@ void main() {
             name,
             params.proxyName == directOutbound
                 ? ServiceProbeStatus.available
-                : ServiceProbeStatus.timeout,
+                : ServiceProbeStatus.failed,
           ),
       ],
     );
@@ -1214,9 +1096,39 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await start(tester);
+    setStarted(tester, true);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 4));
+    expect(checkPhase(tester), ProbePhase.failed);
+    expect(find.text('Check failed'), findsNothing);
+
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('Check failed'), findsOneWidget);
+  });
+
+  testWidgets('stopping the proxy shows a failure without waiting', (
+    tester,
+  ) async {
+    answer(
+      (params) => [
+        for (final name in params.names) _item(name, ServiceProbeStatus.failed),
+      ],
+    );
+    await tester.pumpWidget(
+      app(started: false, settings: only([ServiceTarget.google])),
+    );
+    await tester.pumpAndSettle();
+
+    setStarted(tester, true);
+    await tester.pump();
+    await tester.pump(probeSettleDuration);
+    expect(checkPhase(tester), ProbePhase.failed);
+    expect(find.text('Check failed'), findsNothing);
+
+    setStarted(tester, false);
+    await tester.pump(probeSettleDuration);
     await tester.pump(commonDuration);
-    expect(find.text('Timeout'), findsOneWidget);
+    expect(find.text('Check failed'), findsOneWidget);
   });
 
   testWidgets('leaving the dashboard releases the shown services', (

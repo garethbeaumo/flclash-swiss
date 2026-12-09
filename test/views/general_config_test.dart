@@ -5,15 +5,14 @@ import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/ui/ui.dart';
 import 'package:fl_clash/views/config/general.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_app.dart';
 import '../helpers/test_profiles.dart';
-
-import 'package:prism_ui/prism_ui.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -30,16 +29,24 @@ void main() {
 
   tearDown(() => container.dispose());
 
-  Future<void> pumpGeneralView(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(1000, 3000);
+  Future<void> pumpGeneralView(
+    WidgetTester tester, {
+    Size size = const Size(1000, 3000),
+    double textScale = 1,
+    Locale locale = const Locale('en'),
+  }) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    container.read(viewSizeProvider.notifier).value = size;
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const TestApp(child: GeneralView()),
+        child: TestApp(locale: locale, child: const GeneralView()),
       ),
     );
     await tester.pumpAndSettle();
@@ -47,18 +54,40 @@ void main() {
 
   PatchClashConfig config() => container.read(patchClashConfigProvider);
 
-  testWidgets('keeps the update settings off the requests group', (
+  testWidgets('settings stay readable on wide and enlarged Chinese views', (
     tester,
   ) async {
-    await pumpGeneralView(tester);
-    final l = currentAppLocalizations;
-
-    expect(find.widgetWithText(ListHeader, l.requests), findsOneWidget);
-    expect(find.text(l.userAgent), findsOneWidget);
-    expect(find.text(l.checkCertificate), findsOneWidget);
-    expect(find.text(l.checkCertificateDesc), findsOneWidget);
-    expect(find.text(l.autoCheckUpdate), findsNothing);
-    expect(find.text(l.updateChannel), findsNothing);
+    for (final (size, scale) in const [
+      (Size(1280, 900), 1.0),
+      (Size(375, 812), 1.4),
+    ]) {
+      await pumpGeneralView(
+        tester,
+        size: size,
+        textScale: scale,
+        locale: const Locale('zh', 'CN'),
+      );
+      final content = tester.getRect(find.byType(CommonScaffold));
+      expect(content.center.dx, size.width / 2);
+      if (size.width > 1000) {
+        expect(content.width, lessThan(size.width));
+      } else {
+        expect(content.width, size.width);
+      }
+      final row = find.ancestor(
+        of: find.text('自动运行'),
+        matching: find.byType(DecorationListItem),
+      );
+      final control = tester.getRect(
+        find.descendant(of: row, matching: find.byType(CommonSwitch)),
+      );
+      expect(tester.getRect(find.text('自动运行')).right, lessThan(control.left));
+      final previous = container.read(appSettingProvider).autoRun;
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(container.read(appSettingProvider).autoRun, !previous);
+      expect(tester.takeException(), isNull);
+    }
   });
 
   testWidgets('lists no override until one is added', (tester) async {

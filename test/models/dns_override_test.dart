@@ -72,11 +72,7 @@ void main() {
         DnsOverrideKey.fakeIpRange6,
         DnsOverrideKey.fallbackFilterGeoipCode,
       }),
-      {
-        'listen': '',
-        'fake-ip-range6': '',
-        'fallback-filter': {'geoip-code': ''},
-      },
+      isEmpty,
     );
   });
 

@@ -116,13 +116,13 @@ void main() {
       );
     });
 
-    test('a picked list key without items writes the empty list', () {
+    test('a list key without items writes nothing', () {
       expect(
         const ProfileTun().overrideJson({
           TunOverrideKey.disableIcmpForwarding,
           TunOverrideKey.excludeInterface,
         }),
-        {'disable-icmp-forwarding': false, 'exclude-interface': <String>[]},
+        {'disable-icmp-forwarding': false},
       );
     });
   });

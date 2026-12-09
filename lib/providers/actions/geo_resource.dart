@@ -52,7 +52,10 @@ class GeoResourceAction extends _$GeoResourceAction {
     _manualUpdates[geoResource] = announceSuccess;
     final operation = _startUpdating(geoResource);
     try {
-      await _core.updateGeoData(geoResource.name);
+      final message = await _core.updateGeoData(geoResource.name);
+      if (message.isNotEmpty) {
+        throw MessageException(message);
+      }
     } catch (_) {
       if (previous != null) {
         _manualUpdates[geoResource] = previous;
@@ -77,13 +80,13 @@ class GeoResourceAction extends _$GeoResourceAction {
         ? null
         : _manualUpdates.remove(geoResource);
     if (announceSuccess != null && error != null && error.isNotEmpty) {
-      dialogs.showBanner(error, level: BannerLevel.error);
+      dialogs.showNotifier(error, level: MessageLevel.error);
     } else if (announceSuccess == true) {
       final l10n = currentAppLocalizations;
       final message = skipped
           ? l10n.geoSkipped(geoResource.name)
           : l10n.geoUpdated(geoResource.name);
-      dialogs.showBanner(message);
+      dialogs.showNotifier(message);
     }
     if (updating) {
       _startUpdating(geoResource);

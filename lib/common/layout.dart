@@ -15,9 +15,7 @@ double getWindowHeaderHeight({required bool isDesktop, required bool isMacOS}) {
 /// Windows 11 draws its caption buttons 46 wide over a 32 tall title bar.
 const captionButtonWidth = 46.0;
 
-/// The pin is not a caption button: it keeps the round Material button in a
-/// square slot the height of the bar, with a regular icon size.
-const pinIconSize = 16.0;
+const pinIconSize = 14.0;
 
 Size getCaptionButtonSize(double headerHeight) =>
     Size(captionButtonWidth, headerHeight);
@@ -28,8 +26,8 @@ bool showsWindowHeader({
   required int version,
   required bool isMobileView,
 }) {
-  if (!isDesktop) return false;
-  return !(isMacOS && (version <= 10 || !isMobileView));
+  if (!isDesktop || !isMobileView) return false;
+  return !(isMacOS && version <= 10);
 }
 
 ViewMode getViewMode(double viewWidth) {

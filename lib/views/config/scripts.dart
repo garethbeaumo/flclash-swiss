@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:collection/collection.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -13,7 +12,8 @@ import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/widgets.dart';
+import 'package:collection/collection.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class ScriptsView extends ConsumerStatefulWidget {
@@ -45,7 +45,7 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     if (res != true || !mounted) {
       return;
     }
-    ref.read(scriptsActionProvider.notifier).deleteScript(script.id);
+    ref.read(scriptsProvider.notifier).del(script.id);
     unawaited(_clearEffect(script.id));
   }
 
@@ -63,13 +63,12 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
         illustration: NullStatusIllustration.scripts,
         label: appLocalizations.nullTip(appLocalizations.script),
       ),
-      child: PrismReorderableListView(
-        padding: context.listInsets
-            .page(top: 16, bottom: 16)
-            .copyWith(
-              top: context.contentTopPadding,
-              bottom: 16 + context.bottomInset,
-            ),
+      child: ReorderableListView.builder(
+        padding: const EdgeInsets.all(16).copyWith(
+          top: context.contentTopPadding,
+          bottom: 16 + context.bottomInset,
+        ),
+        buildDefaultDragHandles: false,
         itemCount: scripts.length,
         itemBuilder: (_, index) => _buildItem(scripts, index),
         proxyDecorator: (_, index, animation) {
@@ -84,10 +83,10 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     );
   }
 
-  List<PopupMenuItem> _buildMenuItems(Script script) {
+  List<CommonPopupMenuItem> _buildMenuItems(Script script) {
     final appLocalizations = context.appLocalizations;
     return [
-      PopupMenuItem(
+      CommonPopupMenuItem(
         glyph: AppGlyphs.edit,
         label: appLocalizations.edit,
         onPressed: () {
@@ -95,14 +94,14 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
         },
       ),
       if (script.url != null) ...[
-        PopupMenuItem(
+        CommonPopupMenuItem(
           glyph: AppGlyphs.link,
           label: appLocalizations.url,
           onPressed: () {
             _handleEditUrl(script);
           },
         ),
-        PopupMenuItem(
+        CommonPopupMenuItem(
           glyph: AppGlyphs.sync,
           label: appLocalizations.sync,
           onPressed: () {
@@ -110,7 +109,7 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
           },
         ),
       ],
-      PopupMenuItem(
+      CommonPopupMenuItem(
         danger: true,
         glyph: AppGlyphs.delete,
         label: appLocalizations.delete,
@@ -136,9 +135,7 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
         child: ItemPositionProvider(
           position: ItemPosition.get(index, scripts.length),
           child: DecorationListItem(
-            contentPadding: EdgeInsetsDirectional.only(
-              start: context.listInsets.leading,
-            ),
+            contentPadding: const EdgeInsets.only(left: 16),
             title: Text(
               script.label,
               maxLines: 1,
@@ -334,11 +331,11 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     final scriptsState = ref.watch(scriptsProvider);
     final scripts = scriptsState.value ?? [];
     final isLoading = ref.watch(loadingProvider(LoadingTag.scripts));
-    return Scaffold(
+    return CommonScaffold(
       canSort: scripts.length > 1,
       isLoading: isLoading,
       actions: [
-        PopupAnchor(
+        CommonPopupBox(
           targetBuilder: (open) {
             return IconButton(
               tooltip: appLocalizations.add,
@@ -346,19 +343,19 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
               icon: const GlyphIcon(AppGlyphs.addCircle),
             );
           },
-          popupBuilder: (_) => PopupMenu(
+          popupBuilder: (_) => CommonPopupMenu(
             items: [
-              PopupMenuItem(
+              CommonPopupMenuItem(
                 glyph: AppGlyphs.compose,
                 label: appLocalizations.startFromScratch,
                 onPressed: _handleToEditor,
               ),
-              PopupMenuItem(
+              CommonPopupMenuItem(
                 glyph: AppGlyphs.cloudDownload,
                 label: appLocalizations.importUrl,
                 onPressed: _handleImportFromUrl,
               ),
-              PopupMenuItem(
+              CommonPopupMenuItem(
                 glyph: AppGlyphs.importFile,
                 label: appLocalizations.importFile,
                 onPressed: _handleImportFromFile,
@@ -383,7 +380,7 @@ class _ScriptTrailing extends ConsumerWidget {
     final isUpdating = ref.watch(isUpdatingProvider(script.updatingKey));
     // Inset here, not in the row, so the sort handle that replaces it sits flush.
     return Padding(
-      padding: EdgeInsetsDirectional.only(end: context.listInsets.trailing),
+      padding: const EdgeInsetsDirectional.only(end: 16),
       child: AnimatedSwitcher(
         duration: context.motionDuration(commonDuration),
         layoutBuilder: (current, previous) => Stack(
@@ -391,7 +388,7 @@ class _ScriptTrailing extends ConsumerWidget {
           children: [...previous, ?current],
         ),
         child: isUpdating
-            ? const ActivityIndicator(key: ValueKey('loading'), size: 24)
+            ? const CommonCircleLoading(key: ValueKey('loading'), size: 24)
             : LastUpdateTimeText(
                 key: const ValueKey('time'),
                 lastUpdateDate: script.lastUpdateTime,

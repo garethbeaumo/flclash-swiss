@@ -1,13 +1,11 @@
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import '../helpers/host_scaffold.dart';
-import '../helpers/test_app.dart';
 
 void main() {
   Widget buildEntries(List<String> items, {bool grouped = false}) {
-    return HostApp(
-      home: HostScaffold(
+    return MaterialApp(
+      home: Scaffold(
         body: AnimatedEntries(
           grouped: grouped,
           children: [

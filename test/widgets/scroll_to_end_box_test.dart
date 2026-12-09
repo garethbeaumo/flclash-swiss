@@ -1,10 +1,8 @@
 import 'dart:async';
 
 import 'package:fl_clash/ui/ui.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import '../helpers/host_scaffold.dart';
-import '../helpers/test_app.dart';
 
 class _Host extends StatefulWidget {
   final int itemCount;
@@ -32,8 +30,8 @@ class _HostState extends State<_Host> {
 
   @override
   Widget build(BuildContext context) {
-    return HostApp(
-      home: HostScaffold(
+    return MaterialApp(
+      home: Scaffold(
         body: ScrollToEndBox(
           controller: widget.controller,
           enable: widget.enable,

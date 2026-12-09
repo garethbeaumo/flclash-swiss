@@ -4,12 +4,11 @@ import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/glyph_finders.dart';
 import '../helpers/test_app.dart';
-import '../helpers/host_scaffold.dart';
 
 Future<void> _sendFind(WidgetTester tester, {bool settle = true}) async {
   final modifier = controlSingleActivator(LogicalKeyboardKey.keyF).meta
@@ -34,7 +33,7 @@ Widget _page({
   List<Widget> actions = const [],
   List<IconButtonData> searchActions = const [],
 }) {
-  return Scaffold(
+  return CommonScaffold(
     title: 'Page',
     searchState: onSearch == null
         ? null
@@ -69,29 +68,6 @@ void main() {
     );
   });
 
-  testWidgets('search takes the focus as it opens though the page holds '
-      'it', (tester) async {
-    final page = FocusNode();
-    addTearDown(page.dispose);
-    await tester.pumpWidget(
-      TestApp(
-        wrapInProviderScope: true,
-        child: Focus(
-          focusNode: page,
-          autofocus: true,
-          child: _page(onSearch: (_) {}),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(page.hasPrimaryFocus, isTrue);
-
-    await tester.tap(find.byTooltip('Search'));
-    await tester.pumpAndSettle();
-    final field = tester.widget<TextField>(find.byType(TextField));
-    expect(field.focusNode!.hasPrimaryFocus, isTrue);
-  });
-
   testWidgets('the find shortcut leaves a page without search alone', (
     tester,
   ) async {
@@ -111,8 +87,8 @@ void main() {
     final navigator = tester.state<NavigatorState>(find.byType(Navigator));
 
     navigator.push(
-      HostPageRoute<void>(
-        builder: (_) => const HostScaffold(body: Text('covering route')),
+      MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('covering route')),
       ),
     );
     await tester.pumpAndSettle();
@@ -190,8 +166,8 @@ void main() {
       tester
           .state<NavigatorState>(find.byType(Navigator))
           .push(
-            HostPageRoute<void>(
-              builder: (_) => PopGuard(
+            MaterialPageRoute<void>(
+              builder: (_) => CommonPopScope(
                 onPop: (_) {
                   pageBackCount++;
                   return false;
@@ -324,7 +300,7 @@ void main() {
     await tester.pumpWidget(
       TestApp(
         wrapInProviderScope: true,
-        child: Scaffold(
+        child: CommonScaffold(
           title: 'Page',
           searchState: AppBarSearchState(onSearch: (_) {}),
           iconActions: [IconButtonData(glyph: AppGlyphs.add, onPressed: () {})],
@@ -354,8 +330,8 @@ void main() {
         child: Builder(
           builder: (context) => TextButton(
             onPressed: () => Navigator.of(context).push(
-              HostPageRoute<void>(
-                builder: (_) => Scaffold(
+              MaterialPageRoute<void>(
+                builder: (_) => CommonScaffold(
                   title: 'Page',
                   searchInBar: true,
                   searchState: AppBarSearchState(onSearch: (_) {}),
@@ -488,7 +464,7 @@ class _RebuildingSearchPageState extends State<_RebuildingSearchPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return CommonScaffold(
       title: 'Page',
       searchState: AppBarSearchState(
         onSearch: (value) => setState(() => _query = value),

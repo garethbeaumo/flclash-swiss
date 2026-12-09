@@ -6,8 +6,10 @@ import 'package:fl_clash/pages/editor.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'quick_edit.dart';
 
 class CustomRulesView extends ConsumerStatefulWidget {
   final int profileId;
@@ -28,8 +30,8 @@ class _CustomRulesViewState extends ConsumerState<CustomRulesView> {
   }
 
   void _handleQuickActions() {
-    showNestedSheet<void>(
-      context,
+    showSheet<void>(
+      context: context,
       builder: (_) => RulePresetSheet(
         onAdd: ref.read(profileRulesProvider(_profileId).notifier).putAll,
       ),
@@ -62,15 +64,15 @@ class _CustomRulesViewState extends ConsumerState<CustomRulesView> {
     });
   }
 
-  List<PopupMenuItem> _menuItems(Rule rule) {
+  List<CommonPopupMenuItem> _menuItems(Rule rule) {
     final appLocalizations = context.appLocalizations;
     return [
-      PopupMenuItem(
+      CommonPopupMenuItem(
         glyph: AppGlyphs.copy,
         label: appLocalizations.copy,
         onPressed: () => _handleDuplicate({rule.id}),
       ),
-      PopupMenuItem(
+      CommonPopupMenuItem(
         glyph: AppGlyphs.delete,
         label: appLocalizations.delete,
         danger: true,
@@ -87,7 +89,7 @@ class _CustomRulesViewState extends ConsumerState<CustomRulesView> {
       return Future.value();
     }
     final notifier = ref.read(provider.notifier);
-    return showQuickEdit(
+    return showCustomQuickEdit(
       context,
       title: appLocalizations.rule,
       content: encodeRuleList(previous),
@@ -168,7 +170,7 @@ class _CustomRulesViewState extends ConsumerState<CustomRulesView> {
       onReorder: _handleReorder,
       onAdd: () => _handleAddOrUpdate(),
       addMenuItems: [
-        PopupMenuItem(
+        CommonPopupMenuItem(
           glyph: AppGlyphs.rulePresets,
           label: appLocalizations.quickActions,
           onPressed: _handleQuickActions,
@@ -227,7 +229,7 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
               subtitleBuilder: (context, item) => item.getDesc(context),
             ),
           ],
-          labelBuilder: (item) => item.value,
+          labelBuilder: (item) => item.name,
           selectedOf: (ref) =>
               ref.watch(ruleProvider.select((state) => state.ruleAction)),
           onSelected: (item) => Navigator.of(context).pop(item),
@@ -255,7 +257,7 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
           Flexible(
             child: TooltipText(
               text: Text(
-                action.value,
+                action.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: context.listTitleStyle.copyWith(
@@ -474,7 +476,7 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
     // The core turns no-resolve on with src, so the switch cannot disagree.
     return _buildItem(
       title: appLocalizations.noResolveHostname,
-      trailing: Switch(
+      trailing: CommonSwitch(
         value: noResolve || src,
         onChanged: src
             ? null
@@ -491,7 +493,7 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
     final appLocalizations = context.appLocalizations;
     return _buildItem(
       title: appLocalizations.matchSourceIp,
-      trailing: Switch(
+      trailing: CommonSwitch(
         value: src,
         onChanged: (value) {
           ref
@@ -532,11 +534,11 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
     final appLocalizations = context.appLocalizations;
     final profileId = ProfileIdProvider.of(context)!.profileId;
     final rule = ref.watch(ruleProvider);
-    return Scaffold(
+    return CommonScaffold(
       confirmationAction: customSaveAction(context, onPressed: _handleSave),
       body: ListView(
         shrinkWrap: true,
-        padding: context.listInsets.page().copyWith(
+        padding: const EdgeInsets.symmetric(horizontal: 16).copyWith(
           bottom: 20 + context.bottomInset,
           top: context.sectionsTopPadding,
         ),

@@ -8,13 +8,13 @@ import 'package:fl_clash/views/dashboard/widgets/card.dart';
 import 'package:fl_clash/views/dashboard/widgets/proxy_groups.dart';
 import 'package:fl_clash/views/proxies/proxies.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/test_app.dart';
+import '../../helpers/tooltip.dart';
 import '../../helpers/test_profiles.dart';
-import '../../helpers/host_scaffold.dart';
 
 const _testUrl = 'https://test.example/generate_204';
 
@@ -74,7 +74,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TestApp(
-          child: HostScaffold(
+          child: Scaffold(
             body: Align(
               alignment: Alignment.topLeft,
               child: SizedBox(
@@ -99,144 +99,63 @@ void main() {
   Finder inSheet(Finder finder) =>
       find.descendant(of: find.byType(ProxiesView), matching: finder);
 
-  testWidgets('without groups both cards say why', (tester) async {
-    await pumpCard(tester);
-    expect(find.text('No Proxy group yet'), findsOneWidget);
-
-    await pumpCard(tester, density: DashboardDensity.mobile);
-    expect(find.text('No Proxy group yet'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('the desktop summary says why in the main group\'s place', (
+  testWidgets('empty modules distinguish missing groups from a stopped core', (
     tester,
   ) async {
+    await pumpCard(tester);
+    expect(find.text('No Proxy group yet'), findsOneWidget);
     container.read(coreStatusProvider.notifier).value = CoreStatus.disconnected;
-    await pumpCard(tester, height: 120, card: const ProxyGroupsSummaryCard());
-
+    await tester.pump();
     expect(find.text('Core is not running'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('the desktop summary counts the groups instead of showing the '
-      'main one', (tester) async {
-    container.read(groupsProvider.notifier).value = [
-      _group('Auto', ['HK-01', 'SG-01'], now: 'HK-01'),
-      _group('Media', ['JP-01'], now: 'JP-01'),
-    ];
-    await pumpCard(
-      tester,
-      density: DashboardDensity.compact,
-      height: 112,
-      card: const ProxyGroupsSummaryCard(),
-    );
-
-    expect(find.text('2 groups', findRichText: true), findsOneWidget);
-    expect(name('HK-01'), findsNothing);
-    expect(tester.takeException(), isNull);
-
-    await tester.tap(find.byTooltip('Proxy group'));
-    await tester.pumpAndSettle();
-    expect(inSheet(name('SG-01')), findsOneWidget);
-  });
-
-  testWidgets('the phone card counts the groups as the desktop summary does', (
+  testWidgets('the header counts all groups while the module lists three', (
     tester,
   ) async {
-    container.read(groupsProvider.notifier).value = [
-      _group('Auto', ['HK-01'], now: 'HK-01'),
-      _group('Media', ['JP-01'], now: 'JP-01'),
-    ];
-    await pumpCard(
-      tester,
-      density: DashboardDensity.mobile,
-      card: const ProxyGroupsSummaryCard(),
-    );
-
-    expect(find.text('2 groups', findRichText: true), findsOneWidget);
-    expect(name('Auto'), findsNothing);
-    expect(name('HK-01'), findsNothing);
-    expect(tester.takeException(), isNull);
-
-    await tester.tap(find.byType(ProxyGroupsSummaryCard));
-    await tester.pumpAndSettle();
-    expect(inSheet(name('HK-01')), findsOneWidget);
-  });
-
-  testWidgets('a stopped Core is named instead of an empty list', (
-    tester,
-  ) async {
-    container.read(coreStatusProvider.notifier).value = CoreStatus.disconnected;
-    await pumpCard(tester);
-
-    expect(find.text('Core is not running'), findsOneWidget);
-  });
-
-  testWidgets('the desktop card counts the groups in a chip by its title and '
-      'lists each as a tile', (tester) async {
     container.read(groupsProvider.notifier).value = [
       for (var index = 0; index < 6; index++)
         _group('G$index', ['N$index'], now: 'N$index'),
     ];
     await pumpCard(tester);
-
-    final count = find.descendant(
-      of: find.byTooltip('6 groups'),
-      matching: find.widgetWithText(DashboardChip, '6'),
-    );
-    expect(count, findsOneWidget);
-    final title = tester.getRect(find.text('Proxy group'));
-    expect(tester.getCenter(count).dy, moreOrLessEquals(title.center.dy));
-    expect(tester.getRect(count).left, moreOrLessEquals(title.right + 8));
-    for (var index = 0; index < 6; index++) {
-      expect(name('G$index'), findsWidgets);
+    expect(find.text('Proxy group · 6'), findsOneWidget);
+    for (var index = 0; index < 3; index++) {
+      expect(name('G$index'), findsOneWidget);
       expect(name('N$index'), findsOneWidget);
     }
-    expect(find.text('+2'), findsNothing);
+    expect(name('G3'), findsNothing);
+    expect(find.byType(GroupMonogram), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('both cards draw icons whatever style the proxies page uses', (
+  testWidgets('the group and its node align in two columns at every width', (
     tester,
   ) async {
     container.read(groupsProvider.notifier).value = [
       _group('G0', ['N0'], now: 'N0'),
       _group('G1', ['N1'], now: 'N1'),
     ];
-    final inTiles = find.descendant(
-      of: find.byType(DashboardBlock),
-      matching: find.byType(GroupMonogram),
-    );
-
-    for (final style in ProxiesIconStyle.values) {
-      container.read(proxiesStyleSettingProvider.notifier).value = container
-          .read(proxiesStyleSettingProvider)
-          .copyWith(iconStyle: style);
-
-      await pumpCard(tester, height: 200);
-      expect(inTiles, findsNWidgets(2), reason: style.name);
-
-      await pumpCard(tester, density: DashboardDensity.mobile);
-      expect(find.byType(GroupMonogram), findsNWidgets(2), reason: style.name);
+    for (final width in [640.0, 340.0]) {
+      await pumpCard(tester, width: width);
+      expect(
+        tester.getTopLeft(name('G0')).dx,
+        tester.getTopLeft(name('G1')).dx,
+      );
+      expect(
+        tester.getTopLeft(name('N0')).dx,
+        tester.getTopLeft(name('N1')).dx,
+      );
+      expect(
+        tester.getTopLeft(name('N1')).dy,
+        greaterThan(tester.getTopLeft(name('N0')).dy),
+      );
+      expect(tester.takeException(), isNull);
     }
-    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a narrow card lists its tiles in one column', (tester) async {
-    container.read(groupsProvider.notifier).value = [
-      _group('G0', ['N0'], now: 'N0'),
-      _group('G1', ['N1'], now: 'N1'),
-    ];
-    await pumpCard(tester);
-    expect(tester.getTopLeft(name('N1')).dy, tester.getTopLeft(name('N0')).dy);
-
-    await pumpCard(tester, width: 340);
-    expect(tester.getTopLeft(name('N1')).dx, tester.getTopLeft(name('N0')).dx);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('a timed out selection is counted in the header, not on its '
-      'tile', (tester) async {
+  testWidgets('each desktop row shows its selected node latency', (
+    tester,
+  ) async {
     container.read(groupsProvider.notifier).value = [
       _group('Auto', ['HK-01'], now: 'HK-01'),
       _group('Media', ['JP-01'], now: 'JP-01'),
@@ -245,9 +164,9 @@ void main() {
       _testUrl: {'HK-01': 48, 'JP-01': -1},
     };
     await pumpCard(tester);
-
-    expect(find.text('48 ms'), findsNothing);
-    expect(find.text('1 timed out'), findsOneWidget);
+    expect(find.text('48 ms'), findsOneWidget);
+    expect(find.text('Timeout'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('a tile opens the sheet on its group', (tester) async {
@@ -273,7 +192,7 @@ void main() {
     ];
     await pumpCard(tester, density: DashboardDensity.mobile);
 
-    await tester.tap(find.byType(ProxyGroupsSummaryCard));
+    await tester.tap(find.byType(DashboardCardHeader).first);
     await tester.pumpAndSettle();
     expect(inSheet(name('HK-01')), findsOneWidget);
 
@@ -338,10 +257,10 @@ void main() {
       await tester.tap(name('Auto').first);
       await tester.pumpAndSettle();
       expect(barButtons(), unorderedEquals(desktop));
-      await tester.tap(inSheet(find.byTooltip('Search')));
+      await tester.tap(inSheet(findTooltip('Search')));
       await tester.pumpAndSettle();
       expect(barButtons(), unorderedEquals(searching));
-      await tester.tap(inSheet(find.byTooltip('Cancel')));
+      await tester.tap(inSheet(findTooltip('Cancel')));
       await tester.pumpAndSettle();
 
       Navigator.of(tester.element(find.byType(ProxiesView))).pop();
@@ -351,7 +270,7 @@ void main() {
         density: DashboardDensity.mobile,
         size: const Size(400, 860),
       );
-      await tester.tap(find.byType(ProxyGroupsSummaryCard));
+      await tester.tap(find.byType(DashboardCardHeader).first);
       await tester.pumpAndSettle();
       expect(barButtons(), mobile);
       expect(inSheet(find.byType(SearchField)), findsOneWidget);
@@ -374,7 +293,7 @@ void main() {
       density: DashboardDensity.mobile,
       size: const Size(400, 860),
     );
-    await tester.tap(find.byType(ProxyGroupsSummaryCard));
+    await tester.tap(find.byType(DashboardCardHeader).first);
     await tester.pumpAndSettle();
 
     final barBottom = tester.getRect(inSheet(find.byType(AppBar))).bottom;

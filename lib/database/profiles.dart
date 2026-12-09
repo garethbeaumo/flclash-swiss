@@ -19,16 +19,11 @@ class Profiles extends Table {
 
   DateTimeColumn get lastUpdateDate => dateTime().nullable()();
 
-  /// Older builds pick a script or added rules by it; this build runs both.
-  TextColumn get extendType => text()();
+  TextColumn get extendType => textEnum<ExtendType>()();
 
   IntColumn get scriptId => integer().nullable()();
 
-  /// Read only by the v25 upgrade, which moves it into [exitTargets].
   TextColumn get matchTarget => text().nullable()();
-
-  TextColumn get exitTargets =>
-      text().map(const StringMapConverter()).nullable()();
 
   IntColumn get autoUpdateDurationMillis => integer()();
 
@@ -180,8 +175,9 @@ extension RawProfilExt on RawProfile {
       autoUpdate: autoUpdate,
       selectedMap: selectedMap,
       unfoldSet: unfoldSet,
+      extendType: extendType,
       scriptId: scriptId,
-      exitTargets: exitTargets ?? const {},
+      matchTarget: matchTarget,
       order: order,
       overrides: overrides ?? const ProfileOverrides(),
     );
@@ -203,9 +199,9 @@ extension ProfilesCompanionExt on Profile {
       autoUpdate: autoUpdate,
       selectedMap: selectedMap,
       unfoldSet: unfoldSet,
-      extendType: scriptId == null ? 'standard' : 'script',
+      extendType: extendType,
       scriptId: Value(scriptId),
-      exitTargets: Value(exitTargets),
+      matchTarget: Value(matchTarget),
       order: Value(order ?? this.order),
       overrides: Value(overrides),
     );

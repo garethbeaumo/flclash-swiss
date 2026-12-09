@@ -2,10 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import 'sources.dart';
-
 final _filledButton = RegExp(
-  r'\b(?:IconButton\.filled|FilledButton(?:\.icon)?'
+  r'\b(?:IconButton\.filled(?:Tonal)?|FilledButton(?:\.tonal|\.icon|\.tonalIcon)?'
   r'|(?:Common)?FloatingActionButton(?:\.extended|\.small|\.large)?)\(',
 );
 final _glyphIcon = RegExp(r'\bGlyphIcon\(');
@@ -37,10 +35,10 @@ void main() {
   test('glyphs inside filled buttons are drawn filled', () {
     final offenders = <String>[];
 
-    for (final entity in sourceEntities()) {
+    for (final entity in Directory('lib').listSync(recursive: true)) {
       if (entity is! File ||
           !entity.path.endsWith('.dart') ||
-          entity.path.contains('/generated/')) {
+          entity.uri.pathSegments.contains('generated')) {
         continue;
       }
       final source = entity.readAsStringSync();

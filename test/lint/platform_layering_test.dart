@@ -3,7 +3,12 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
-const _platformLibraries = ['rust_api/tray.dart', 'rust_api/window.dart'];
+const _platformPackages = [
+  'tray',
+  'window',
+  'launch_at_startup',
+  'screen_retriever',
+];
 
 const _platformModules = [
   'lib/common/tray.dart',
@@ -13,7 +18,7 @@ const _platformModules = [
 ];
 
 final _platformImport = RegExp(
-  "^import 'package:(${_platformLibraries.map(RegExp.escape).join('|')})",
+  "^import 'package:(${_platformPackages.join('|')})/",
   multiLine: true,
 );
 
@@ -23,7 +28,7 @@ Set<String> _closureOfCommonBarrel() {
       return 'lib/${uri.substring('package:fl_clash/'.length)}';
     }
     if (uri.startsWith('dart:') || uri.startsWith('package:')) return uri;
-    return p.normalize(p.join(p.dirname(from), uri));
+    return p.posix.normalize(p.posix.join(p.posix.dirname(from), uri));
   }
 
   final directive = RegExp(
@@ -56,7 +61,7 @@ Iterable<File> _dartFilesIn(String root) sync* {
   for (final entity in directory.listSync(recursive: true)) {
     if (entity is File &&
         entity.path.endsWith('.dart') &&
-        !entity.path.contains('/generated/')) {
+        !entity.uri.pathSegments.contains('generated')) {
       yield entity;
     }
   }
@@ -85,7 +90,7 @@ void main() {
 
     for (final root in ['lib/common', 'lib/enum', 'lib/models']) {
       for (final file in _dartFilesIn(root)) {
-        final relative = p.relative(file.path);
+        final relative = file.uri.path;
         if (_platformModules.contains(relative)) {
           continue;
         }
@@ -102,8 +107,8 @@ void main() {
   test('nothing the common barrel reaches imports a platform package', () {
     final reached = _closureOfCommonBarrel();
     final offenders = [
-      for (final library in _platformLibraries)
-        if (reached.any((uri) => uri.startsWith('package:$library'))) library,
+      for (final package in _platformPackages)
+        if (reached.any((uri) => uri.startsWith('package:$package/'))) package,
     ];
 
     expect(
@@ -143,7 +148,7 @@ void main() {
         "import 'package:fl_clash/manager/manager.dart';",
       )) {
         offenders.add(
-          '${p.relative(file.path)} — import the one manager it needs, not the '
+          '${file.uri.path} — import the one manager it needs, not the '
           'barrel that reaches every platform manager',
         );
       }

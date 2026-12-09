@@ -105,8 +105,8 @@ func handleGetExternalProviders() []ExternalProvider {
 	return eps
 }
 
-func handleGetExternalProvider(params NameParams) *ExternalProvider {
-	p, exist := lookupExternalProvider(params.Name)
+func handleGetExternalProvider(name string) *ExternalProvider {
+	p, exist := lookupExternalProvider(name)
 	if !exist {
 		return nil
 	}
@@ -267,8 +267,7 @@ func updateExternalProvider(name string, update func(cp.Provider) *MethodError) 
 	return nil
 }
 
-func handleUpdateExternalProvider(params NameParams) error {
-	name := params.Name
+func handleUpdateExternalProvider(name string) error {
 	return updateExternalProvider(name, func(p cp.Provider) *MethodError {
 		if err := p.Update(); err != nil {
 			return providerUpdateError(name, err)
@@ -278,7 +277,7 @@ func handleUpdateExternalProvider(params NameParams) error {
 }
 
 func handleSideLoadExternalProvider(params *SideLoadParams) error {
-	name := params.Name
+	name := params.ProviderName
 	return updateExternalProvider(name, func(p cp.Provider) *MethodError {
 		if err := sideUpdateExternalProvider(p, []byte(params.Data)); err != nil {
 			return providerError("provider_update_error", name, err)
@@ -287,8 +286,8 @@ func handleSideLoadExternalProvider(params *SideLoadParams) error {
 	})
 }
 
-func handleDumpRuleSet(params PathParams) (string, error) {
-	buf, err := os.ReadFile(params.Path)
+func handleDumpRuleSet(path string) (string, error) {
+	buf, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
 	}
@@ -312,8 +311,7 @@ func providerPaths(homeDir string, profileId int64) (root string, target string)
 	return root, filepath.Join(root, strconv.FormatInt(profileId, 10))
 }
 
-func handleClearEffect(params ClearEffectParams) error {
-	profileId := params.ProfileID
+func handleClearEffect(profileId int64) error {
 	if !isInit.Load() {
 		return errNotInitialized
 	}

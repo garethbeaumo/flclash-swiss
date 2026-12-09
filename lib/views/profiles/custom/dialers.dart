@@ -3,7 +3,7 @@ import 'package:fl_clash/features/form/form.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class CustomProxyDialersView extends ConsumerWidget {
@@ -16,8 +16,8 @@ class CustomProxyDialersView extends ConsumerWidget {
     WidgetRef ref,
     CustomProxy proxy,
   ) async {
-    final res = await showNestedSheet<String>(
-      context,
+    final res = await showSheet<String>(
+      context: context,
       builder: (context) => Consumer(
         builder: (_, ref, _) {
           final appLocalizations = context.appLocalizations;
@@ -90,17 +90,14 @@ class CustomProxyDialersView extends ConsumerWidget {
             for (final proxy in all)
               if (named.value.contains(proxy.name)) proxy,
           ];
-    return Scaffold(
+    return CommonScaffold(
       title: appLocalizations.dialerProxy,
       body: NullStatusSwitcher(
         isLoading: proxies == null,
         isEmpty: proxies?.isEmpty ?? true,
         isSearching: false,
-        nullStatus: NullStatus(
-          label: appLocalizations.appProxiesEmpty,
-          illustration: NullStatusIllustration.data,
-        ),
-        child: PrismListView(
+        nullStatus: NullStatus(label: appLocalizations.appProxiesEmpty),
+        child: ListView.builder(
           padding: EdgeInsets.fromLTRB(
             16,
             context.contentTopPadding,
@@ -153,13 +150,7 @@ class _ProxyDialerItem extends ConsumerWidget {
     return DecorationListItem(
       invalid: issues.isNotEmpty,
       onPressed: onPressed,
-      contentPadding: EdgeInsetsDirectional.only(
-        start: context.listInsets.leading,
-        end: issues.isEmpty
-            ? context.listInsets.leading
-            : context.listInsets.trailing -
-                  MinIconButtonTheme.edgeInsetOf(context),
-      ),
+      contentPadding: const EdgeInsets.only(left: 16, right: 8),
       title: TooltipText(
         text: Text(proxy.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),

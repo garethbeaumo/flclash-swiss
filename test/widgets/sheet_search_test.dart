@@ -3,8 +3,8 @@ import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/ui/ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../helpers/glyph_finders.dart';
 import '../helpers/test_app.dart';
@@ -15,7 +15,7 @@ void main() {
   setUp(() => queries = []);
 
   Widget scaffold({required SheetType? type, Widget? body}) {
-    final scaffold = Scaffold(
+    final scaffold = CommonScaffold(
       title: 'title',
       searchState: AppBarSearchState(onSearch: queries.add),
       body: body ?? const SizedBox(),
@@ -106,11 +106,11 @@ void main() {
           overrides: [viewSizeProvider.overrideWithBuild((_, _) => view)],
           homeBuilder: (page) => Navigator(
             onGenerateInitialRoutes: (_, _) => [
-              HostPageRoute<void>(builder: (_) => const SizedBox()),
-              HostPageRoute<void>(builder: (_) => page),
+              MaterialPageRoute<void>(builder: (_) => const SizedBox()),
+              MaterialPageRoute<void>(builder: (_) => page),
             ],
           ),
-          child: Scaffold(
+          child: CommonScaffold(
             title: 'title',
             searchState: AppBarSearchState(onSearch: queries.add),
             body: const SizedBox.expand(),
@@ -156,11 +156,11 @@ void main() {
         overrides: [viewSizeProvider.overrideWithBuild((_, _) => view)],
         homeBuilder: (page) => Navigator(
           onGenerateInitialRoutes: (_, _) => [
-            HostPageRoute<void>(builder: (_) => const SizedBox()),
-            HostPageRoute<void>(builder: (_) => page),
+            MaterialPageRoute<void>(builder: (_) => const SizedBox()),
+            MaterialPageRoute<void>(builder: (_) => page),
           ],
         ),
-        child: Scaffold(
+        child: CommonScaffold(
           title: 'title',
           searchState: AppBarSearchState(onSearch: queries.add),
           searchInBar: true,
@@ -186,26 +186,26 @@ void main() {
     bool glass = false,
   }) async {
     await tester.pumpWidget(
-      TestApp(
-        wrapInProviderScope: true,
-        liquidGlass: glass ? LiquidGlassQuality.ultra : null,
-        child: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => showDialog<void>(
-              context: context,
-              builder: (_) => Align(
-                alignment: Alignment.bottomCenter,
-                child: SheetProvider(
+      LiquidGlassScope(
+        enabled: glass,
+        child: TestApp(
+          wrapInProviderScope: true,
+          child: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showModalBottomSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                builder: (_) => SheetProvider(
                   type: SheetType.bottomSheet,
-                  child: Scaffold(
+                  child: CommonScaffold(
                     title: 'title',
                     searchState: AppBarSearchState(onSearch: queries.add),
                     body: body ?? const SizedBox(height: 200),
                   ),
                 ),
               ),
+              child: const Text('open'),
             ),
-            child: const Text('open'),
           ),
         ),
       ),
@@ -264,15 +264,15 @@ void main() {
       isFalse,
     );
     // The dock itself paints nothing, so no band spans the sheet behind it.
-    final material = tester.widget<Surface>(
+    final material = tester.widget<Material>(
       find
           .ancestor(
             of: find.byType(SearchField),
-            matching: find.byType(Surface),
+            matching: find.byType(Material),
           )
           .first,
     );
-    expect(material.color, isNull);
+    expect(material.type, MaterialType.transparency);
   });
 
   testWidgets('a docked field stands on glass in place of its fill', (
@@ -296,7 +296,7 @@ void main() {
           builder: (context) => TextButton(
             onPressed: () => showSnapSheet(
               context,
-              builder: (_, controller) => Scaffold(
+              builder: (_, controller) => CommonScaffold(
                 title: 'title',
                 searchState: AppBarSearchState(onSearch: queries.add),
                 body: ListView.builder(
@@ -362,11 +362,10 @@ void main() {
     await tester.tap(find.byType(TextField));
     await tester.pumpAndSettle();
     expect(cancel, findsOneWidget);
-    final scale = tester.getRect(cancel).width / tester.getSize(cancel).width;
     expect(
       tester.getRect(cancel).left -
           tester.getRect(find.byType(SearchField)).right,
-      moreOrLessEquals(12 * scale),
+      12,
     );
     // A bar's button, as tall as the field and in the bar's foreground.
     expect(tester.getSize(cancel), Size.square(TonalButtonSize.docked.button));
@@ -442,7 +441,7 @@ void main() {
           builder: (context) => TextButton(
             onPressed: () => showSheet<void>(
               context: context,
-              builder: (_) => Scaffold(
+              builder: (_) => CommonScaffold(
                 title: 'title',
                 searchState: AppBarSearchState(onSearch: queries.add),
                 body: const SizedBox(height: 200),
@@ -481,7 +480,7 @@ void main() {
           builder: (context) => TextButton(
             onPressed: () => showSnapSheet(
               context,
-              builder: (_, controller) => Scaffold(
+              builder: (_, controller) => CommonScaffold(
                 title: 'title',
                 searchState: AppBarSearchState(onSearch: queries.add),
                 body: ListView.builder(

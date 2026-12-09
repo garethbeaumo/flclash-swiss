@@ -1,4 +1,4 @@
-display_name: FlClash
+display_name: FlClash SwissStyle
 
 icon: ./assets/images/icon.png
 
@@ -13,9 +13,13 @@ keywords:
   - ClashMeta
   - Proxy
 
-generic_name: FlClash
+generic_name: FlClash SwissStyle
 
 categories:
   - Network
 
 startup_notify: true
+
+startup_wm_class: com.follow.clash
+
+include: []

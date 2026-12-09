@@ -51,12 +51,11 @@ _Profile _$ProfileFromJson(Map<String, dynamic> json) => _Profile(
   unfoldSet:
       (json['unfoldSet'] as List<dynamic>?)?.map((e) => e as String).toSet() ??
       const {},
+  extendType:
+      $enumDecodeNullable(_$ExtendTypeEnumMap, json['extendType']) ??
+      ExtendType.standard,
   scriptId: (json['scriptId'] as num?)?.toInt(),
-  exitTargets:
-      (json['exitTargets'] as Map<String, dynamic>?)?.map(
-        (k, e) => MapEntry(k, e as String),
-      ) ??
-      const {},
+  matchTarget: json['matchTarget'] as String?,
   order: (json['order'] as num?)?.toInt(),
   overrides: json['overrides'] == null
       ? const ProfileOverrides()
@@ -78,8 +77,9 @@ Map<String, dynamic> _$ProfileToJson(_Profile instance) => <String, dynamic>{
   'autoUpdate': instance.autoUpdate,
   'selectedMap': instance.selectedMap,
   'unfoldSet': instance.unfoldSet.toList(),
+  'extendType': _$ExtendTypeEnumMap[instance.extendType]!,
   'scriptId': instance.scriptId,
-  'exitTargets': instance.exitTargets,
+  'matchTarget': instance.matchTarget,
   'order': instance.order,
   'overrides': instance.overrides,
 };
@@ -88,4 +88,9 @@ const _$ProfileTypeEnumMap = {
   ProfileType.file: 'file',
   ProfileType.url: 'url',
   ProfileType.custom: 'custom',
+};
+
+const _$ExtendTypeEnumMap = {
+  ExtendType.standard: 'standard',
+  ExtendType.script: 'script',
 };

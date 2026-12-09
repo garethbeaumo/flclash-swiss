@@ -3,7 +3,7 @@ import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/clash_config.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 
 enum RulePreset {
   blockQuic(AppGlyphs.block, [
@@ -85,7 +85,7 @@ class _RulePresetSheetState extends State<RulePresetSheet> {
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
     const presets = RulePreset.values;
-    return Scaffold(
+    return CommonScaffold(
       title: appLocalizations.quickActions,
       confirmationAction: _selected.isEmpty
           ? null
@@ -94,8 +94,8 @@ class _RulePresetSheetState extends State<RulePresetSheet> {
               onPressed: _handleConfirm,
               tooltip: appLocalizations.confirm,
             ),
-      body: PrismListView(
-        padding: context.listInsets.page().copyWith(
+      body: ListView.builder(
+        padding: const EdgeInsets.symmetric(horizontal: 16).copyWith(
           top: context.contentTopPadding,
           bottom: 20 + context.bottomInset,
         ),

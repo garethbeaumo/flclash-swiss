@@ -5,7 +5,7 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 void selectGroupProxy(
@@ -26,9 +26,9 @@ void selectGroupProxy(
         .changeProxyDebounce(groupName, nextProxyName);
     return;
   }
-  dialogs.showBanner(
+  dialogs.showNotifier(
     currentAppLocalizations.notSelectedTip,
-    level: BannerLevel.warning,
+    level: MessageLevel.warning,
   );
 }
 
@@ -96,7 +96,7 @@ class ProxyCard extends ConsumerWidget {
     globalState.safeRun(() => proxiesAction.addToLocalProxies(proxy.name));
   }
 
-  List<PopupMenuItem> _menuItems(
+  List<CommonPopupMenuItem> _menuItems(
     BuildContext context,
     WidgetRef ref, {
     required bool inUse,
@@ -106,21 +106,21 @@ class ProxyCard extends ConsumerWidget {
     final appLocalizations = context.appLocalizations;
     return [
       if (groupType == GroupType.Selector)
-        PopupMenuItem(
+        CommonPopupMenuItem(
           glyph: AppGlyphs.checkCircle,
           label: appLocalizations.select,
           checked: inUse,
           onPressed: () => _handleSelect(ref),
         )
       else if (groupType.isComputedSelected)
-        PopupMenuItem(
+        CommonPopupMenuItem(
           glyph: AppGlyphs.pin,
           label: appLocalizations.preferred,
           checked: pinned,
           onPressed: () => _handleSelect(ref),
         ),
       if (addable)
-        PopupMenuItem(
+        CommonPopupMenuItem(
           glyph: AppGlyphs.listAdd,
           label: appLocalizations.addToLocalProxies,
           onPressed: () => _handleAddToLocalProxies(ref),
@@ -197,31 +197,34 @@ class ProxyCard extends ConsumerWidget {
             pinned: pinned,
             addable: _isAddableToLocal(proxy, isCustomProfile: isCustomProfile),
           ),
-          child: Card(
+          child: CommonCard(
             radius: AppCorner.lg,
             enterActionsOnRight: true,
             key: key,
             onPressed: () => _handleSelect(ref),
             isSelected: inUse,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 4,
-                  children: [
-                    Expanded(child: proxyNameText),
-                    if (pinned)
-                      SelectionBadge(glyph: Glyphs.pin, tonal: !inUse)
-                    else if (inUse)
-                      const SelectionBadge(),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                details,
-              ],
+            child: Container(
+              alignment: Alignment.centerLeft,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 4,
+                    children: [
+                      Expanded(child: proxyNameText),
+                      if (pinned)
+                        SelectionBadge.preferred(inUse: inUse)
+                      else if (inUse)
+                        const SelectionBadge(),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  details,
+                ],
+              ),
             ),
           ),
         );
@@ -332,7 +335,7 @@ class _DelayTextState extends ConsumerState<_DelayText> {
 
   @override
   Widget build(BuildContext context) {
-    final slot = globalState.measure.textHeight(AppTextStyle.footnote);
+    final measure = globalState.measure;
     final delay = ref.watch(
       delayProvider(proxyName: widget.proxy.name, testUrl: widget.testUrl),
     );
@@ -354,26 +357,31 @@ class _DelayTextState extends ConsumerState<_DelayText> {
       child: Focus(
         focusNode: _focusNode,
         child: SizedBox(
-          height: slot,
+          height: measure.textHeight(AppTextStyle.caption2),
           child: FadeBox(
             alignment: widget.alignment,
             child: phase != null || delay == null
                 ? SizedBox(
-                    height: slot,
-                    width: slot,
+                    height: measure.textHeight(AppTextStyle.caption2),
+                    width: measure.textHeight(AppTextStyle.caption2),
                     child: _withFocusRing(context, switch (phase) {
-                      DelayTestPhase.running => ActivityIndicator(size: slot),
+                      DelayTestPhase.running => CommonCircleLoading(
+                        size: measure.textHeight(AppTextStyle.caption2),
+                      ),
                       DelayTestPhase.queued => GlyphIcon(
                         AppGlyphs.clock,
-                        size: slot,
+                        size: measure.textHeight(AppTextStyle.caption2),
                         color: context.colorScheme.onSurfaceVariant.opacity38,
                       ),
-                      null => HoverTooltip(
+                      null => Tooltip(
                         message: context.appLocalizations.delayTest,
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTap: _handleTestCurrentDelay,
-                          child: GlyphIcon(AppGlyphs.bolt, size: slot),
+                          child: GlyphIcon(
+                            AppGlyphs.bolt,
+                            size: measure.textHeight(AppTextStyle.caption2),
+                          ),
                         ),
                       ),
                     }),

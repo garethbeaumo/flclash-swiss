@@ -25,7 +25,7 @@ var (
 	sdkVersion atomic.Int32
 )
 
-func handleInit(params *InitParams) error {
+func handleInitClash(params *InitParams) bool {
 	configMu.Lock()
 	defer configMu.Unlock()
 	sdkVersion.Store(int32(params.Version))
@@ -33,35 +33,32 @@ func handleInit(params *InitParams) error {
 	initOwnership(params.HomeDir)
 	clearSpilledResponses()
 	isInit.Store(true)
-	return nil
+	return true
 }
 
-func handleInitialized() bool {
+func handleGetIsInit() bool {
 	return isInit.Load()
 }
 
-func setRunning(running bool) {
-	isRunning.Store(running)
-}
-
-func handleStartListener() {
+func handleStartListener() bool {
 	configMu.Lock()
 	defer configMu.Unlock()
-	setRunning(true)
+	isRunning.Store(true)
 	updateListeners(currentConfig)
 	resolver.ResetConnection()
 	// A probe already out left before the TUN routes and over the DNS
 	// connections just dropped, so its answer must not stand for this route.
 	bumpRouteEpoch()
+	return true
 }
 
-func handleStopListener() {
+func handleStopListener() bool {
 	configMu.Lock()
 	defer configMu.Unlock()
-	setRunning(false)
+	isRunning.Store(false)
 	listener.StopListener()
 	resolver.ResetConnection()
-	bumpRouteEpoch()
+	return true
 }
 
 func updateListeners(cfg *config.Config) {
@@ -90,12 +87,12 @@ func updateListeners(cfg *config.Config) {
 	}
 }
 
-func handleShutdown() {
+func handleShutdown() bool {
 	handleStopLog()
 	stopRouteWatch()
 
 	configMu.Lock()
-	setRunning(false)
+	isRunning.Store(false)
 	listener.StopListener()
 	updater.StopGeoUpdater()
 	executor.Shutdown()
@@ -104,6 +101,7 @@ func handleShutdown() {
 	configMu.Unlock()
 
 	handleForceGC()
+	return true
 }
 
 func handleForceGC() {

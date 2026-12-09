@@ -9,9 +9,9 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/ui/ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:rust_api/window.dart';
+import 'package:window/window.dart';
 
 const _windowGeometryDelay = Duration(milliseconds: 120);
 
@@ -93,16 +93,6 @@ class _WindowContainerState extends ConsumerState<WindowManager>
   void onWindowClose() async {
     await ref.read(systemActionProvider.notifier).handleClose();
     super.onWindowClose();
-  }
-
-  @override
-  void onWindowScreensUnseen() {
-    ref.read(screensSeenProvider.notifier).value = false;
-  }
-
-  @override
-  void onWindowScreensSeen() {
-    ref.read(screensSeenProvider.notifier).value = true;
   }
 
   /// Another launch, or a Dock reopen, asked for the window.
@@ -210,85 +200,6 @@ class _WindowContainerState extends ConsumerState<WindowManager>
     unawaited(_terminateSubscription?.cancel());
     desktopWindow.removeListener(this);
     super.dispose();
-  }
-}
-
-/// Takes no focus while the window is hidden; see .agents/architecture.md.
-class HiddenWindowFocusGuard extends StatefulWidget {
-  final ValueListenable<bool> shown;
-  final Widget child;
-
-  const HiddenWindowFocusGuard({
-    super.key,
-    required this.shown,
-    required this.child,
-  });
-
-  @override
-  State<HiddenWindowFocusGuard> createState() => _HiddenWindowFocusGuardState();
-}
-
-class _HiddenWindowFocusGuardState extends State<HiddenWindowFocusGuard> {
-  final _node = FocusNode(
-    debugLabel: 'HiddenWindowFocusGuard',
-    canRequestFocus: false,
-    skipTraversal: true,
-  );
-  FocusNode? _held;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.shown.addListener(_onShownChanged);
-  }
-
-  @override
-  void didUpdateWidget(HiddenWindowFocusGuard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.shown != widget.shown) {
-      oldWidget.shown.removeListener(_onShownChanged);
-      widget.shown.addListener(_onShownChanged);
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.shown.removeListener(_onShownChanged);
-    _node.dispose();
-    super.dispose();
-  }
-
-  void _onShownChanged() {
-    if (!widget.shown.value) {
-      _held = _node.hasFocus ? FocusManager.instance.primaryFocus : null;
-    } else {
-      // The framework's restore on resume can precede the frame lifting the
-      // exclusion and be refused.
-      WidgetsBinding.instance.addPostFrameCallback((_) => _restore());
-    }
-    setState(() {});
-  }
-
-  void _restore() {
-    final held = _held;
-    _held = null;
-    if (!mounted || !widget.shown.value || held == null) {
-      return;
-    }
-    if (held.context != null) {
-      held.requestFocus();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final shown = widget.shown.value;
-    return Focus(
-      focusNode: _node,
-      descendantsAreFocusable: shown,
-      descendantsAreTraversable: shown,
-      child: widget.child,
-    );
   }
 }
 
@@ -445,15 +356,7 @@ class WindowCaptionController extends ValueNotifier<WindowCaptionState>
     _set(value.copyWith(isFullScreen: false));
   }
 
-  Future<void> toggleMaximized() async {
-    if (await desktopWindow.isFullScreen()) {
-      await desktopWindow.setFullScreen(false);
-    } else if (await desktopWindow.isMaximized()) {
-      await desktopWindow.unmaximize();
-    } else {
-      await desktopWindow.maximize();
-    }
-  }
+  Future<void> toggleMaximized() => toggleWindowMaximized();
 
   Future<void> togglePin() async {
     final isPinned = await desktopWindow.isAlwaysOnTop();
@@ -494,8 +397,7 @@ class _WindowHeaderState extends ConsumerState<WindowHeader> {
       height: kHeaderHeight,
       backdropOpacity: backdropOpacity,
       onDragStart: desktopWindow.startDragging,
-      // rust_api answers title-bar double clicks on macOS by the system setting.
-      onDoubleTap: system.isMacOS ? null : caption.toggleMaximized,
+      onDoubleTap: caption.toggleMaximized,
       title: system.isMacOS ? const Text(appName) : null,
       actions: system.isMacOS
           ? null
@@ -517,7 +419,7 @@ class WindowHeaderBar extends StatelessWidget {
     super.key,
     required this.height,
     required this.onDragStart,
-    this.onDoubleTap,
+    required this.onDoubleTap,
     this.backdropOpacity,
     this.title,
     this.actions,
@@ -525,7 +427,7 @@ class WindowHeaderBar extends StatelessWidget {
 
   final double height;
   final VoidCallback onDragStart;
-  final VoidCallback? onDoubleTap;
+  final VoidCallback onDoubleTap;
   final double? backdropOpacity;
   final Widget? title;
   final Widget? actions;
@@ -534,8 +436,8 @@ class WindowHeaderBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = context.colorScheme;
     final backdropOpacity = this.backdropOpacity;
-    return Surface(
-      color: backdropOpacity != null ? Colors.transparent : colorScheme.surface,
+    return Material(
+      color: backdropOpacity != null ? Colors.transparent : null,
       shape: Border(bottom: Divider.createBorderSide(context)),
       child: SizedBox(
         height: height,
@@ -566,33 +468,86 @@ class WindowHeaderBar extends StatelessWidget {
                 top: 0,
                 bottom: 0,
                 right: 0,
-                child: ButtonTheme(
-                  // Caption buttons answer a pointer as the system's do.
-                  data: ButtonThemeData(
-                    icon: ButtonStyle(
-                      tapTargetSize: TapTargetSize.shrinkWrap,
-                      minimumSize: getCaptionButtonSize(height),
-                      maximumSize: getCaptionButtonSize(height),
-                      padding: EdgeInsets.zero,
-                      shape: AppShape.none,
-                      foregroundColor: WidgetStatePropertyAll(
-                        colorScheme.onSurface,
-                      ),
-                      overlayColor: WidgetStateProperty.fromMap({
-                        WidgetState.pressed:
-                            colorScheme.onSurfaceVariant.opacity10,
-                        WidgetState.hovered: colorScheme.onSurfaceVariant
-                            .withValues(alpha: 0.08),
-                        WidgetState.focused:
-                            colorScheme.onSurfaceVariant.opacity10,
-                      }),
-                      pressLook: PressLook.none,
-                    ),
-                  ),
+                child: IconButtonTheme(
+                  data: _captionTheme(context, height),
                   child: actions!,
                 ),
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+void startWindowDrag() => unawaited(desktopWindow.startDragging());
+
+Future<void> toggleWindowMaximized() async {
+  if (await desktopWindow.isFullScreen()) {
+    await desktopWindow.setFullScreen(false);
+  } else if (await desktopWindow.isMaximized()) {
+    await desktopWindow.unmaximize();
+  } else {
+    await desktopWindow.maximize();
+  }
+}
+
+IconButtonThemeData _captionTheme(BuildContext context, double height) =>
+    IconButtonThemeData(
+      style: (IconButtonTheme.of(context).style ?? const ButtonStyle()).merge(
+        ButtonStyle(
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          minimumSize: WidgetStatePropertyAll(getCaptionButtonSize(height)),
+          maximumSize: WidgetStatePropertyAll(getCaptionButtonSize(height)),
+          padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+          shape: const WidgetStatePropertyAll(AppShape.none),
+          foregroundColor: WidgetStatePropertyAll(
+            context.colorScheme.onSurface,
+          ),
+          overlayColor: WidgetStateProperty.resolveWith((states) {
+            return states.contains(WidgetState.hovered) ||
+                    states.contains(WidgetState.pressed)
+                ? context.colorScheme.onSurface.withValues(alpha: 0.06)
+                : Colors.transparent;
+          }),
+        ),
+      ),
+    );
+
+/// The window controls stay at the top of the merged navigation bar.
+class WindowCaptionButtons extends ConsumerStatefulWidget {
+  const WindowCaptionButtons({super.key, required this.height});
+
+  final double height;
+
+  @override
+  ConsumerState<WindowCaptionButtons> createState() =>
+      _WindowCaptionButtonsState();
+}
+
+class _WindowCaptionButtonsState extends ConsumerState<WindowCaptionButtons> {
+  final caption = WindowCaptionController();
+
+  @override
+  void dispose() {
+    caption.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: widget.height,
+      child: IconButtonTheme(
+        data: _captionTheme(context, widget.height),
+        child: WindowHeaderActions(
+          state: caption,
+          onPin: caption.togglePin,
+          onMinimize: desktopWindow.minimize,
+          onMaximize: caption.toggleMaximized,
+          onClose: () {
+            ref.read(systemActionProvider.notifier).handleClose();
+          },
         ),
       ),
     );
@@ -635,22 +590,30 @@ class WindowHeaderActions extends StatelessWidget {
         return Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            AspectRatio(
-              aspectRatio: 1,
+            SizedBox(
+              width: captionButtonWidth,
               child: IconButton(
                 tooltip: state.isPinned
                     ? appLocalizations.unpinWindow
                     : appLocalizations.pinWindow,
-                style: const ButtonStyle(
-                  shape: AppShape.circle,
-                  minimumSize: Size.zero,
-                  maximumSize: Size.infinite,
-                  iconSize: pinIconSize,
+                style: ButtonStyle(
+                  shape: const WidgetStatePropertyAll(AppShape.none),
+                  minimumSize: const WidgetStatePropertyAll(Size.zero),
+                  maximumSize: const WidgetStatePropertyAll(Size.infinite),
+                  iconSize: const WidgetStatePropertyAll(pinIconSize),
+                  backgroundColor: WidgetStatePropertyAll(
+                    state.isPinned ? context.colorScheme.onSurface : null,
+                  ),
+                  foregroundColor: WidgetStatePropertyAll(
+                    state.isPinned ? context.colorScheme.surface : null,
+                  ),
                 ),
                 onPressed: onPin,
-                icon: AnimatedGlyph(
-                  glyph: AppGlyphs.pin,
-                  filled: state.isPinned,
+                icon: GlyphIcon(
+                  AppGlyphs.pin,
+                  fill: state.isPinned ? 1 : 0,
+                  strokeCap: StrokeCap.butt,
+                  strokeJoin: StrokeJoin.miter,
                 ),
               ),
             ),
@@ -671,13 +634,13 @@ class WindowHeaderActions extends StatelessWidget {
                   final active =
                       states.contains(WidgetState.hovered) ||
                       states.contains(WidgetState.pressed);
-                  return active ? context.colorScheme.error : null;
+                  return active ? const Color(0xFFC42B1C) : null;
                 }),
                 foregroundColor: WidgetStateProperty.resolveWith((states) {
                   final active =
                       states.contains(WidgetState.hovered) ||
                       states.contains(WidgetState.pressed);
-                  return active ? context.colorScheme.onError : null;
+                  return active ? Colors.white : null;
                 }),
                 overlayColor: WidgetStateProperty.resolveWith((states) {
                   return states.contains(WidgetState.pressed)

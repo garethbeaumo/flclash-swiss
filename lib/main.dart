@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/pages/error.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:rust_api/rust_api.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
@@ -15,7 +15,7 @@ import 'common/common.dart';
 import 'common/preferences_store.dart';
 import 'common/window.dart';
 
-void main() {
+void main(List<String> args) {
   runZonedGuarded(
     () async {
       WidgetsFlutterBinding.ensureInitialized();
@@ -23,6 +23,9 @@ void main() {
         SharedPreferencesStorePlatform.instance = AtomicFilePreferencesStore(
           appPath.sharedPreferencesPath,
         );
+      }
+      if (Platform.isLinux) {
+        linkManager.seedInitialLink(args);
       }
       FlutterError.onError = (details) {
         Future.microtask(() {
@@ -46,7 +49,14 @@ void main() {
           ),
         );
       } catch (e, s) {
-        runApp(initFailureApp(e, s));
+        runApp(
+          InitErrorApp(
+            error: e,
+            stack: s,
+            onClearData: clearAppData,
+            onExit: _exitAfterInitFailure,
+          ),
+        );
         unawaited(window?.showInitFailure(onExit: _exitAfterInitFailure));
       }
     },
@@ -55,17 +65,6 @@ void main() {
         FlutterErrorDetails(exception: error, stack: stack),
       );
     },
-  );
-}
-
-@visibleForTesting
-Widget initFailureApp(Object error, StackTrace stack) {
-  commonPrint.log('Startup failed: $error\n$stack', logLevel: LogLevel.error);
-  return InitErrorApp(
-    error: error,
-    stack: stack,
-    onClearData: clearAppData,
-    onExit: _exitAfterInitFailure,
   );
 }
 

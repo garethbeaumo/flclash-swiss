@@ -5,11 +5,11 @@ import 'dart:io' show PathNotFoundException;
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/editor/editor.dart';
+import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/state.dart';
-import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
@@ -25,11 +25,8 @@ import 'package:code_forge/code_forge.dart'
         CodeSelectionStyle,
         FindController,
         UndoRedoController;
-import 'package:re_highlight/languages/ini.dart';
 import 'package:re_highlight/languages/javascript.dart';
 import 'package:re_highlight/languages/json.dart';
-import 'package:re_highlight/languages/plaintext.dart';
-import 'package:re_highlight/languages/xml.dart';
 import 'package:re_highlight/languages/yaml.dart';
 import 'package:re_highlight/styles/atom-one-dark.dart';
 import 'package:re_highlight/styles/atom-one-light.dart';
@@ -98,9 +95,6 @@ class EditorPage extends ConsumerStatefulWidget {
   final Language language;
   final bool titleEditable;
 
-  /// Applied to what opens as one edit, which leaves it to save and undo.
-  final String Function(String text)? edit;
-
   /// A returned future is the save still running: until it completes the
   /// page takes no second save and no pointer.
   final FutureOr<void> Function(
@@ -126,7 +120,6 @@ class EditorPage extends ConsumerStatefulWidget {
     this.content,
     this.load,
     this.titleEditable = false,
-    this.edit,
     this.onSave,
     this.onPop,
     this.readOnly,
@@ -225,24 +218,8 @@ class _EditorPageState extends ConsumerState<EditorPage>
   }
 
   void _handleReady() {
-    final controller = _editor?.controller;
-    controller?.addListener(_syncBarState);
+    _editor?.controller?.addListener(_syncBarState);
     _syncBarState();
-    final edit = widget.edit;
-    if (controller != null && edit != null) {
-      unawaited(_applyEdit(controller, edit));
-    }
-  }
-
-  Future<void> _applyEdit(
-    CodeForgeController controller,
-    String Function(String text) edit,
-  ) async {
-    final document = await CodeForgeDocument.fromText(edit(controller.text));
-    if (mounted && _editor?.controller == controller) {
-      controller.replaceDocument(document);
-    }
-    document.dispose();
   }
 
   @override
@@ -251,6 +228,8 @@ class _EditorPageState extends ConsumerState<EditorPage>
     _heldDocument = null;
     if (held != null) {
       _show(held);
+    } else {
+      setState(() {});
     }
   }
 
@@ -363,7 +342,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
     final fontSize = ref.watch(
       appSettingProvider.select((state) => state.editorFontSize),
     );
-    return PopGuard(
+    return CommonPopScope(
       onPop: _handlePop,
       child: CallbackShortcuts(
         bindings: {
@@ -373,7 +352,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
         },
         child: Focus(
           autofocus: true,
-          child: Scaffold(
+          child: CommonScaffold(
             titleWidget: _EditorTitleField(
               controller: _titleController,
               enabled: widget.titleEditable,
@@ -395,22 +374,22 @@ class _EditorPageState extends ConsumerState<EditorPage>
                         : null,
                   ),
             menuItems: [
-              PopupMenuItem(
+              CommonPopupMenuItem(
                 glyph: AppGlyphs.undo,
                 label: appLocalizations.undo,
                 onPressed: _barState.canUndo ? _undoController.undo : null,
               ),
-              PopupMenuItem(
+              CommonPopupMenuItem(
                 glyph: AppGlyphs.redo,
                 label: appLocalizations.redo,
                 onPressed: _barState.canRedo ? _undoController.redo : null,
               ),
-              PopupMenuItem(
+              CommonPopupMenuItem(
                 glyph: AppGlyphs.textSize,
                 label: appLocalizations.fontSize,
                 subItems: [
                   for (final size in EditorFontSize.values)
-                    PopupMenuItem(
+                    CommonPopupMenuItem(
                       label: switch (size) {
                         EditorFontSize.standard => appLocalizations.standard,
                         EditorFontSize.large => appLocalizations.large,
@@ -426,7 +405,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
                     ),
                 ],
               ),
-              PopupMenuItem(
+              CommonPopupMenuItem(
                 glyph: AppGlyphs.wrap,
                 label: appLocalizations.lineWrap,
                 checked: lineWrap,
@@ -446,6 +425,7 @@ class _EditorPageState extends ConsumerState<EditorPage>
                 schema: widget.schema,
                 readOnly: readOnly,
                 undoController: _undoController,
+                showsLoading: routeSettled,
                 onReady: _handleReady,
               ),
             ),
@@ -465,6 +445,7 @@ class EditorView extends ConsumerStatefulWidget {
   final EditorSchema schema;
   final bool readOnly;
   final UndoRedoController? undoController;
+  final bool showsLoading;
   final VoidCallback? onReady;
 
   const EditorView({
@@ -474,6 +455,7 @@ class EditorView extends ConsumerStatefulWidget {
     this.schema = EditorSchema.config,
     this.readOnly = false,
     this.undoController,
+    this.showsLoading = true,
     this.onReady,
   });
 
@@ -519,8 +501,7 @@ class EditorViewState extends ConsumerState<EditorView> {
     }
     final controller = _controller;
     if (controller == null) {
-      _controller = _load(CodeForgeController(), document)
-        ..setUndoController(_undoController);
+      _controller = _load(CodeForgeController(), document);
       _findController = FindController(_controller!);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -568,7 +549,8 @@ class EditorViewState extends ConsumerState<EditorView> {
       language: widget.language,
       schema: widget.schema,
       error: _initError,
-      isLoading: _initError == null && controller == null,
+      isLoading:
+          widget.showsLoading && _initError == null && controller == null,
     );
   }
 }
@@ -590,7 +572,7 @@ class _EditorTitleField extends StatelessWidget {
         counter: const SizedBox(),
         hintText: context.appLocalizations.unnamed,
       ),
-      style: DefaultTextStyle.of(context).style,
+      style: AppTextStyle.pageTitle.of(context),
       autofocus: false,
     );
   }
@@ -622,24 +604,33 @@ class _EditorBody extends StatelessWidget {
     final controller = this.controller;
     final findController = this.findController;
     final error = this.error;
-    return NullStatusSwitcher(
-      isLoading: isLoading,
-      child: error != null
-          ? NullStatus(
-              label: context.appLocalizations.editorUnavailable,
-              description: '$error',
-              illustration: NullStatusIllustration.error,
-            )
-          : controller != null && findController != null
-          ? _CodeEditor(
-              controller: controller,
-              findController: findController,
-              undoController: undoController,
-              readOnly: readOnly,
-              language: language,
-              schema: schema,
-            )
-          : const SizedBox.shrink(),
+    return Stack(
+      children: [
+        if (error != null)
+          NullStatus(
+            label: context.appLocalizations.editorUnavailable,
+            description: '$error',
+            illustration: NullStatusIllustration.error,
+          )
+        else if (controller != null && findController != null)
+          _CodeEditor(
+            controller: controller,
+            findController: findController,
+            undoController: undoController,
+            readOnly: readOnly,
+            language: language,
+            schema: schema,
+          ),
+        FadeBox(
+          child: isLoading
+              ? Container(
+                  color: context.colorScheme.surface,
+                  alignment: Alignment.center,
+                  child: const CommonCircleLoading.page(),
+                )
+              : const SizedBox.shrink(),
+        ),
+      ],
     );
   }
 }
@@ -742,7 +733,7 @@ class _CodeEditorState extends ConsumerState<_CodeEditor> {
       _editorTheme = _highlightTheme(colorScheme, widget.language);
       _selectionStyle = CodeSelectionStyle(
         cursorColor: colorScheme.primary,
-        selectionColor: textSelectionColorOf(colorScheme),
+        selectionColor: colorScheme.primary.opacity30,
         cursorBubbleColor: colorScheme.primary,
       );
     }
@@ -771,9 +762,9 @@ class _CodeEditorState extends ConsumerState<_CodeEditor> {
     if (!mounted) {
       return;
     }
-    dialogs.showBanner(
+    dialogs.showNotifier(
       context.appLocalizations.clipboardWriteFailed,
-      level: BannerLevel.error,
+      level: MessageLevel.error,
     );
   }
 
@@ -782,110 +773,66 @@ class _CodeEditorState extends ConsumerState<_CodeEditor> {
     CodeForgeContextMenuRequest request,
   ) {
     final appLocalizations = context.appLocalizations;
+    final items = [
+      if (request.hasSelection && !request.readOnly)
+        CommonPopupMenuItem(
+          glyph: AppGlyphs.cut,
+          label: appLocalizations.cut,
+          onPressed: request.cut,
+        ),
+      if (request.hasSelection)
+        CommonPopupMenuItem(
+          glyph: AppGlyphs.copy,
+          label: appLocalizations.copy,
+          onPressed: request.copy,
+        ),
+      if (!request.readOnly)
+        CommonPopupMenuItem(
+          glyph: AppGlyphs.paste,
+          label: appLocalizations.paste,
+          onPressed: request.paste,
+        ),
+      if (!request.isAllSelected)
+        CommonPopupMenuItem(
+          glyph: AppGlyphs.selectAll,
+          label: appLocalizations.selectAll,
+          onPressed: request.selectAll,
+        ),
+    ];
     final navigator = Navigator.of(context);
     final navigatorBox = navigator.context.findRenderObject();
-    if (navigatorBox is! RenderBox) {
+    if (items.isEmpty || navigatorBox is! RenderBox) {
       return;
     }
     final point = navigatorBox.globalToLocal(request.globalPosition);
-    final controller = widget.controller;
-    late final PopupRoute<void> route;
-    late final ValueNotifier<List<PopupMenuItem>> items;
-    late final ValueNotifier<Rect> anchor;
-    var selection = controller.selection;
-    var selectingAll = false;
-
-    void close() {
-      if (route.isCurrent) navigator.pop();
-    }
-
-    Rect anchorRect() {
-      final rect = request.selectionRect;
-      return rect == null
-          ? point & Size.zero
+    final selectionRect = request.selectionRect;
+    final route = CommonPopupRoute<void>(
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      placement: PopupPlacement.belowPoint,
+      modal: false,
+      anchorOf: () => point & Size.zero,
+      avoid: system.isDesktop || selectionRect == null
+          ? null
           : Rect.fromPoints(
-              navigatorBox.globalToLocal(rect.topLeft),
-              navigatorBox.globalToLocal(rect.bottomRight),
-            );
-    }
-
-    List<PopupMenuItem> menuItems() => [
-      if (request.hasSelection && !request.readOnly)
-        PopupMenuItem(
-          glyph: AppGlyphs.cut,
-          label: appLocalizations.cut,
-          onPressed: () {
-            request.cut();
-            close();
-          },
-        ),
-      if (request.hasSelection)
-        PopupMenuItem(
-          glyph: AppGlyphs.copy,
-          label: appLocalizations.copy,
-          onPressed: () {
-            request.copy();
-            close();
-          },
-        ),
-      if (!request.readOnly)
-        PopupMenuItem(
-          glyph: AppGlyphs.paste,
-          label: appLocalizations.paste,
-          onPressed: () {
-            request.paste();
-            close();
-          },
-        ),
-      if (!request.isAllSelected)
-        PopupMenuItem(
-          glyph: AppGlyphs.selectAll,
-          label: appLocalizations.selectAll,
-          onPressed: () {
-            selectingAll = true;
-            request.selectAll();
-            selectingAll = false;
-            selection = controller.selection;
-            if (!route.isCurrent) return;
-            items.value = menuItems();
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (route.isActive) anchor.value = anchorRect();
-            });
-          },
-        ),
-    ];
-
-    items = ValueNotifier(menuItems());
-    if (items.value.isEmpty) {
-      return;
-    }
-    anchor = ValueNotifier(anchorRect());
-    route = system.isDesktop
-        ? AnchoredPopupRoute<void>(
-            barrierLabel: UiLocalizations.of(context).close,
-            placement: PopupPlacement.belowPoint,
-            modal: false,
-            anchorOf: () => point & Size.zero,
-            builder: (_) => PopupMenu(items: items.value),
-          )
-        : EditMenuRoute(
-            barrierLabel: UiLocalizations.of(context).close,
-            items: items,
-            selection: anchor,
-          );
+              navigatorBox.globalToLocal(selectionRect.topLeft),
+              navigatorBox.globalToLocal(selectionRect.bottomRight),
+            ),
+      builder: (_) => CommonPopupMenu(items: items),
+    );
+    final controller = widget.controller;
+    final selection = controller.selection;
     final version = controller.contentVersion;
     final composition = controller.imeComposition;
     final focusNode = controller.focusNode;
     final hadFocus = focusNode?.hasFocus ?? false;
     // Typing or a focus change reaches the editor with no pointer down.
     void closeOnceOutdated() {
-      if (selectingAll) return;
       final outdated =
           controller.selection != selection ||
           controller.contentVersion != version ||
           controller.imeComposition != composition ||
           hadFocus && !focusNode!.hasFocus;
-      if (outdated) close();
+      if (outdated && route.isCurrent) navigator.pop();
     }
 
     controller.addListener(closeOnceOutdated);
@@ -894,12 +841,6 @@ class _CodeEditorState extends ConsumerState<_CodeEditor> {
       controller.removeListener(closeOnceOutdated);
       focusNode?.removeListener(closeOnceOutdated);
     });
-    unawaited(
-      route.completed.whenComplete(() {
-        items.dispose();
-        anchor.dispose();
-      }),
-    );
   }
 
   @override
@@ -926,9 +867,6 @@ class _CodeEditorState extends ConsumerState<_CodeEditor> {
         Language.yaml => langYaml,
         Language.javaScript => langJavascript,
         Language.json => langJson,
-        Language.ini => langIni,
-        Language.xml => langXml,
-        Language.text => langPlaintext,
       },
       editorTheme: _editorTheme,
       tabSize: 2,
@@ -941,8 +879,11 @@ class _CodeEditorState extends ConsumerState<_CodeEditor> {
         ),
         child: EditorCompletionPopup(details: details, textStyle: _textStyle!),
       ),
-      magnifierBuilder: (context, controller, magnifierInfo) =>
-          TextLoupe(controller: controller, magnifierInfo: magnifierInfo),
+      magnifierBuilder: (context, controller, magnifierInfo) => TextLoupe(
+        controller: controller,
+        magnifierInfo: magnifierInfo,
+        borderColor: context.colorScheme.primary,
+      ),
       textStyle: _textStyle,
       lineWrap: lineWrap,
       lineNumberStyle: _lineNumberStyle,
@@ -1305,20 +1246,22 @@ class _FindOptionToggle extends StatelessWidget {
         tooltip: tooltip,
         isSelected: selected,
         onPressed: onPressed,
-        style: ButtonStyle.from(
-          backgroundColor: selected ? colorScheme.primary : null,
-          foregroundColor: selected
-              ? colorScheme.onPrimary
-              : colorScheme.onSurfaceVariant,
-          fixedSize: Size.square(TonalButtonSize.compact.button),
-          minimumSize: Size.square(TonalButtonSize.compact.button),
-          padding: EdgeInsets.zero,
-          iconSize: TonalButtonSize.compact.icon,
-          visualDensity: VisualDensity.standard,
-          tapTargetSize: TapTargetSize.shrinkWrap,
-          pressLook: PressLook.none,
-          ringStandsOff: selected,
-        ),
+        style: ElasticPress.buttonStyle
+            .merge(
+              IconButton.styleFrom(
+                backgroundColor: selected ? colorScheme.primary : null,
+                foregroundColor: selected
+                    ? colorScheme.onPrimary
+                    : colorScheme.onSurfaceVariant,
+                fixedSize: Size.square(TonalButtonSize.compact.button),
+                minimumSize: Size.square(TonalButtonSize.compact.button),
+                padding: EdgeInsets.zero,
+                iconSize: TonalButtonSize.compact.icon,
+                visualDensity: VisualDensity.standard,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            )
+            .merge(focusRingStyle(colorScheme, standsOff: selected)),
         icon: AnimatedGlyph(glyph: glyph, filled: selected),
       ),
     );
@@ -1349,11 +1292,10 @@ class _FindBarButton extends StatelessWidget {
           isSelected: selected,
           onPressed: onPressed,
           style: selected
-              ? ButtonStyle.from(
+              ? IconButton.styleFrom(
                   backgroundColor: colorScheme.primary,
                   foregroundColor: colorScheme.onPrimary,
-                  ringStandsOff: true,
-                )
+                ).merge(focusRingStyle(colorScheme, standsOff: true))
               : null,
           icon: GlyphIcon(glyph),
         ),

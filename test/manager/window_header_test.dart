@@ -1,17 +1,20 @@
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/manager/window_manager.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/ui/ui.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
-import '../helpers/fake_desktop_window.dart';
 import '../helpers/glyph_finders.dart';
 import '../helpers/test_app.dart';
+
+const _windowChannel = MethodChannel('window');
 
 const _contentKey = Key('window-header-test-content');
 
@@ -53,11 +56,56 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() async {
-    loadAppLocalizations(const Locale('en'));
+    await AppLocalizations.load(const Locale('en'));
+  });
+
+  testWidgets('merged caption buttons keep their slots against the top right', (
+    tester,
+  ) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(_windowChannel, (call) async {
+      return switch (call.method) {
+        'isMaximized' || 'isAlwaysOnTop' || 'isFullScreen' => false,
+        _ => null,
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(_windowChannel, null));
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final width in [1440.0, 960.0, 620.0]) {
+      tester.view.physicalSize = Size(width, 900);
+      await tester.pumpWidget(
+        TestApp(
+          wrapInProviderScope: true,
+          homeBuilder: (child) => Scaffold(body: child),
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: NavigationTopBar(
+              title: 'FlClash',
+              labels: const ['Dashboard'],
+              glyphs: const [AppGlyphs.dashboard],
+              selectedIndex: 0,
+              onSelected: (_) {},
+              trailing: const WindowCaptionButtons(height: 44),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      final close = tester.getRect(_captionButton(_glyph(CaptionGlyph.close)));
+      expect(close.right, width);
+      expect(close.top, 0);
+      for (final icon in [_pinIcon, ..._captionIcons]) {
+        expect(tester.getSize(_captionButton(icon)), const Size(46, 44));
+      }
+      expect(tester.takeException(), isNull);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   group('showsWindowHeader', () {
-    test('Windows always draws its own header, at every width and build', () {
+    test('Windows uses a separate header only below the merged navigation', () {
       for (final version in [10, 11]) {
         for (final isMobileView in [true, false]) {
           expect(
@@ -67,7 +115,7 @@ void main() {
               version: version,
               isMobileView: isMobileView,
             ),
-            isTrue,
+            isMobileView,
             reason: 'windows $version mobileView=$isMobileView',
           );
         }
@@ -274,23 +322,16 @@ void main() {
       );
     });
 
-    testWidgets('the pin keeps a round button in a square slot', (
-      tester,
-    ) async {
+    testWidgets('the pin shares a rectangular caption slot', (tester) async {
       await pumpBar(tester, width: 900);
 
       final pin = _captionButton(_pinIcon);
-      expect(
-        tester.getSize(pin),
-        Size.square(_windowsHeaderHeight),
-        reason: 'the pin must not stretch into a Windows caption slot',
-      );
+      expect(tester.getSize(pin), getCaptionButtonSize(_windowsHeaderHeight));
       expect(tester.getSize(_pinIcon), const Size.square(pinIconSize));
       expect(tester.getCenter(_pinIcon), tester.getCenter(pin));
       expect(
-        tester.widget<IconButton>(pin).style?.shape,
-        AppShape.circle,
-        reason: 'the pin keeps the round shape of a regular icon button',
+        tester.widget<IconButton>(pin).style?.shape?.resolve({}),
+        AppShape.none,
       );
       expect(
         tester.getRect(pin).right,
@@ -329,7 +370,7 @@ void main() {
       );
     });
 
-    testWidgets('caption buttons are flat rectangles shaded under a pointer', (
+    testWidgets('caption buttons are flat rectangles that keep the ripple', (
       tester,
     ) async {
       await pumpBar(tester, width: 900);
@@ -338,15 +379,15 @@ void main() {
       expect(size.width, greaterThan(size.height));
 
       final context = tester.element(_glyph(CaptionGlyph.close));
-      final themeStyle = ButtonTheme.of(context).icon!;
-      final colorScheme = Theme.of(context).colorScheme;
-      final onSurface = colorScheme.onSurface;
-      expect(themeStyle.shape, AppShape.none);
-      expect(themeStyle.minimumSize, size);
-      expect(themeStyle.pressLook, PressLook.none);
+      final themeStyle = IconButtonTheme.of(context).style!;
+      final onSurface = Theme.of(context).colorScheme.onSurface;
+      expect(themeStyle.shape?.resolve({}), AppShape.none);
+      expect(themeStyle.minimumSize?.resolve({}), size);
+      expect(themeStyle.splashFactory, isNull);
+      expect(themeStyle.animationDuration, isNull);
       expect(
         themeStyle.overlayColor?.resolve({WidgetState.hovered}),
-        colorScheme.onSurfaceVariant.withValues(alpha: 0.08),
+        onSurface.withValues(alpha: 0.06),
       );
       expect(themeStyle.foregroundColor?.resolve({}), onSurface);
       expect(
@@ -365,7 +406,7 @@ void main() {
 
       expect(
         style.backgroundColor?.resolve({WidgetState.hovered}),
-        colorScheme.error,
+        const Color(0xFFC42B1C),
       );
       expect(
         style.foregroundColor?.resolve({WidgetState.hovered}),
@@ -373,7 +414,7 @@ void main() {
       );
       expect(
         style.backgroundColor?.resolve({WidgetState.pressed}),
-        colorScheme.error,
+        const Color(0xFFC42B1C),
       );
       expect(style.backgroundColor?.resolve({}), isNull);
       expect(style.foregroundColor?.resolve({}), isNull);
@@ -384,7 +425,8 @@ void main() {
       expect(
         style.overlayColor?.resolve({WidgetState.pressed}),
         colorScheme.onError.opacity12,
-        reason: 'the press on the error colored close button must stay visible',
+        reason:
+            'the ripple on the error colored close button must stay visible',
       );
 
       for (final icon in [
@@ -415,13 +457,15 @@ void main() {
       final context = tester.element(_glyph(CaptionGlyph.close));
       final colorScheme = Theme.of(context).colorScheme;
       expect(IconTheme.of(context).color, colorScheme.onError);
-      final surface = tester.widget<CardSurface>(
-        find.descendant(
-          of: _captionButton(_glyph(CaptionGlyph.close)),
-          matching: find.byType(CardSurface),
-        ),
+      final material = tester.widget<Material>(
+        find
+            .descendant(
+              of: _captionButton(_glyph(CaptionGlyph.close)),
+              matching: find.byType(Material),
+            )
+            .first,
       );
-      expect(surface.fill, colorScheme.error);
+      expect(material.color, const Color(0xFFC42B1C));
     });
 
     testWidgets('the bar keeps its height in a narrow window', (tester) async {
@@ -506,7 +550,13 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
 
       await tester.pumpWidget(
-        HostApp(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            AppUiLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.delegate.supportedLocales,
           builder: (_, child) => WindowHeaderLayout(
             height: _windowsHeaderHeight,
             header: WindowHeaderBar(
@@ -719,7 +769,20 @@ void main() {
       await tester.pump();
     }
 
-    setUp(() => FakeDesktopWindow().install());
+    setUpAll(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_windowChannel, (call) async {
+            return switch (call.method) {
+              'isMaximized' || 'isAlwaysOnTop' || 'isFullScreen' => false,
+              _ => null,
+            };
+          });
+    });
+
+    tearDownAll(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_windowChannel, null);
+    });
 
     testWidgets('a narrow desktop window carries the header', (tester) async {
       await pumpContainer(tester, version: 15, viewSize: const Size(420, 800));
@@ -745,17 +808,19 @@ void main() {
       );
     });
 
-    testWidgets('the overlay offset clears the header and the app bar', (
+    testWidgets('the overlay offset reserves exactly what the header takes', (
       tester,
     ) async {
       for (final viewSize in [const Size(420, 800), const Size(1200, 800)]) {
         await pumpContainer(tester, version: 15, viewSize: viewSize);
 
-        final isMobileView = viewSize.width <= maxMobileWidth;
-        final shows = _hostShowsHeader(version: 15, isMobileView: isMobileView);
+        final shows = _hostShowsHeader(
+          version: 15,
+          isMobileView: viewSize.width <= maxMobileWidth,
+        );
         expect(
           container.read(overlayTopOffsetProvider),
-          (shows ? kHeaderHeight : 0) + bannerBarClearance,
+          pageToolbarHeight + (shows ? kHeaderHeight : 0),
           reason: 'view size $viewSize',
         );
       }

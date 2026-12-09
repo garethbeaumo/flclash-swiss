@@ -1,4 +1,4 @@
-display_name: FlClash
+display_name: FlClash SwissStyle
 package_name: FlClash
 maintainer:
   name: chen08209
@@ -11,6 +11,7 @@ essential: false
 icon: ./assets/images/icon.png
 
 dependencies:
+  - libayatana-appindicator3-1
   - libsecret-1-0
 
 # The Helper unit is written on demand by the app, not at install time, so only
@@ -32,9 +33,11 @@ keywords:
   - ClashMeta
   - Proxy
 
-generic_name: FlClash
+generic_name: FlClash SwissStyle
 
 categories:
   - Network
 
 startup_notify: true
+
+startup_wm_class: com.follow.clash

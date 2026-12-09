@@ -42,8 +42,7 @@ func releaseGeoUpdate(geoType string) {
 	releaseUpdate(geoUpdateScope + geoType)
 }
 
-func handleUpdateGeoData(params GeoUpdateParams) error {
-	geoType := params.Type
+func handleUpdateGeoData(geoType string) error {
 	resource, exist := geoResources[geoType]
 	if !exist {
 		logError("updateGeoData: unknown geo resource %q", geoType)

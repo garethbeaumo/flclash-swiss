@@ -10,13 +10,13 @@ import 'package:fl_clash/providers/core.dart';
 import 'package:fl_clash/views/dashboard/layout.dart';
 import 'package:fl_clash/views/dashboard/widgets/memory_info.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
 import '../helpers/test_app.dart';
-import '../helpers/host_scaffold.dart';
+import '../helpers/tooltip.dart';
 
 class _MockCoreHandlerInterface extends Mock implements CoreHandlerInterface {}
 
@@ -36,7 +36,7 @@ void main() {
       TestApp(
         wrapInProviderScope: true,
         child: MemoryInfo(memoryReader: readMemory),
-        homeBuilder: (child) => HostScaffold(body: child),
+        homeBuilder: (child) => Scaffold(body: child),
       ),
     );
     await tester.pump();
@@ -86,19 +86,20 @@ void main() {
             child: MemoryInfo(memoryReader: readMemory),
           ),
         ),
-        homeBuilder: (child) => HostScaffold(body: Center(child: child)),
+        homeBuilder: (child) => Scaffold(body: Center(child: child)),
       ),
     );
     await tester.pump();
 
     String shown(int bytes) => '${bytes.traffic.value} ${bytes.traffic.unit}';
+    expect(find.text((400 * 1024 * 1024).traffic.value), findsOneWidget);
     expect(
-      find.text(shown(400 * 1024 * 1024), findRichText: true),
+      find.text(
+        'App ${shown(300 * 1024 * 1024)} · Core ${shown(100 * 1024 * 1024)}',
+      ),
       findsOneWidget,
     );
-    expect(find.text(shown(300 * 1024 * 1024)), findsOneWidget);
-    expect(find.text(shown(100 * 1024 * 1024)), findsOneWidget);
-    expect(find.byTooltip('Memory info details'), findsOneWidget);
+    expect(find.text('Memory info'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -119,21 +120,25 @@ void main() {
           width: 380,
           child: MemoryInfo(memoryReader: readMemory),
         ),
-        homeBuilder: (child) => HostScaffold(body: Center(child: child)),
+        homeBuilder: (child) => Scaffold(body: Center(child: child)),
       ),
     );
     await tester.pump();
 
     String shown(int bytes) => '${bytes.traffic.value} ${bytes.traffic.unit}';
-    expect(find.text(shown(300 * 1024 * 1024)), findsOneWidget);
-    expect(find.text(shown(100 * 1024 * 1024)), findsOneWidget);
-    expect(find.byTooltip('Memory info details'), findsNothing);
+    expect(
+      find.text(
+        'App ${shown(300 * 1024 * 1024)} · Core ${shown(100 * 1024 * 1024)}',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Memory info'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('a poll that barely moves the split leaves the bar still', (
+  testWidgets('a new memory poll updates its figures without animating', (
     tester,
   ) async {
     var app = 300 * 1024 * 1024;
@@ -150,7 +155,7 @@ void main() {
           width: 380,
           child: MemoryInfo(memoryReader: readMemory),
         ),
-        homeBuilder: (child) => HostScaffold(body: Center(child: child)),
+        homeBuilder: (child) => Scaffold(body: Center(child: child)),
       ),
     );
     await tester.pump();
@@ -166,7 +171,8 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     await tester.pump();
     expect(reads, 3);
-    expect(tester.hasRunningAnimations, isTrue);
+    expect(tester.hasRunningAnimations, isFalse);
+    expect(find.text((200 * 1024 * 1024).traffic.value), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -187,7 +193,7 @@ void main() {
       TestApp(
         wrapInProviderScope: true,
         child: MemoryInfo(memoryReader: readMemory),
-        homeBuilder: (child) => HostScaffold(body: child),
+        homeBuilder: (child) => Scaffold(body: child),
       ),
     );
     await tester.pump();
@@ -227,7 +233,7 @@ void main() {
       TestApp(
         wrapInProviderScope: true,
         child: MemoryInfo(memoryReader: readMemory),
-        homeBuilder: (child) => HostScaffold(body: child),
+        homeBuilder: (child) => Scaffold(body: child),
       ),
     );
     await tester.pump();
@@ -261,7 +267,7 @@ void main() {
           isActive: isPageActive,
           child: MemoryInfo(memoryReader: readMemory),
         ),
-        homeBuilder: (child) => HostScaffold(body: child),
+        homeBuilder: (child) => Scaffold(body: child),
       );
     }
 
@@ -302,7 +308,7 @@ void main() {
       TestApp(
         wrapInProviderScope: true,
         child: MemoryInfo(memoryReader: readMemory),
-        homeBuilder: (child) => HostScaffold(body: child),
+        homeBuilder: (child) => Scaffold(body: child),
       ),
     );
     await tester.pump();
@@ -310,7 +316,7 @@ void main() {
 
     final navigator = tester.state<NavigatorState>(find.byType(Navigator));
     unawaited(
-      navigator.push(HostPageRoute<void>(builder: (_) => const HostScaffold())),
+      navigator.push(MaterialPageRoute<void>(builder: (_) => const Scaffold())),
     );
     await tester.pumpAndSettle();
     final covered = readCount;
@@ -440,7 +446,7 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.byType(MemoryInfo));
+    await tester.tap(find.text('Memory info'));
     await tester.pumpAndSettle();
     expect(find.byType(MemoryDetailSheet), findsOneWidget);
 
@@ -558,7 +564,7 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      await tester.tap(find.byType(MemoryInfo));
+      await tester.tap(find.text('Memory info'));
       await tester.pumpAndSettle();
     }
 
@@ -687,23 +693,23 @@ void main() {
 
     testWidgets('the release action asks the Core to collect', (tester) async {
       final coreInterface = _MockCoreHandlerInterface();
-      when(() => coreInterface.forceGc()).thenAnswer((_) async {});
+      when(() => coreInterface.forceGc()).thenAnswer((_) async => true);
       await openSheet(
         tester,
         reader: () async => const MemorySnapshot(app: 1024),
         coreInterface: coreInterface,
       );
 
-      await tester.tap(find.byTooltip('Release memory'));
+      await tester.tap(findTooltip('Release memory'));
       await tester.pump();
 
       verify(() => coreInterface.forceGc()).called(1);
-      expect(find.byType(ActivityIndicator), findsOneWidget);
+      expect(find.byType(CommonCircleLoading), findsOneWidget);
 
       await tester.pump(const Duration(milliseconds: 600));
       await tester.pump();
 
-      expect(find.byType(ActivityIndicator), findsNothing);
+      expect(find.byType(CommonCircleLoading), findsNothing);
 
       await tester.pumpWidget(const SizedBox.shrink());
     });
@@ -717,7 +723,7 @@ const _estimateSharedDesc =
     'The Core runs inside the app process. Its share is estimated from '
     'runtime stats, and the rest counts as app and shared memory.';
 
-Widget _scaffoldBody(Widget child) => HostScaffold(body: child);
+Widget _scaffoldBody(Widget child) => Scaffold(body: child);
 
 ProviderContainer _containerWith(
   CoreHandlerInterface coreInterface,

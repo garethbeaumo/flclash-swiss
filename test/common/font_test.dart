@@ -1,8 +1,59 @@
-import 'package:flutter/widgets.dart';
+import 'package:fl_clash/ui/font.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prism_ui/font.dart';
 
 void main() {
+  group('default interface family', () {
+    test(
+      'uses the bundled Latin face on Windows and locale faces elsewhere',
+      () {
+        expect(
+          appFontFamilyOf(
+            platform: TargetPlatform.windows,
+            locales: const [Locale('zh', 'CN')],
+          ),
+          'Inter Tight',
+        );
+        expect(
+          appFontFamilyOf(
+            platform: TargetPlatform.macOS,
+            locales: const [Locale('zh', 'TW')],
+          ),
+          'PingFang TC',
+        );
+        expect(
+          appFontFamilyOf(
+            platform: TargetPlatform.linux,
+            locales: const [Locale('zh', 'CN')],
+          ),
+          'Noto Sans CJK SC',
+        );
+      },
+    );
+
+    test('keeps an English UI Latin-first even on a Chinese system', () {
+      expect(
+        appFontFamilyOf(
+          platform: TargetPlatform.windows,
+          locales: const [Locale('en'), Locale('zh', 'CN')],
+        ),
+        'Inter Tight',
+      );
+    });
+
+    test('leaves mobile CJK to the system family', () {
+      for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+        expect(
+          appFontFamilyOf(
+            platform: platform,
+            locales: const [Locale('zh', 'CN')],
+          ),
+          isNull,
+        );
+      }
+    });
+  });
+
   List<String> fallback(
     TargetPlatform platform,
     List<Locale> locales, {
@@ -16,6 +67,7 @@ void main() {
   group('Han variant', () {
     test('follows a Chinese, Japanese or Korean UI language', () {
       expect(fallback(TargetPlatform.windows, const [Locale('zh', 'CN')]), [
+        'Noto Sans SC',
         'Microsoft YaHei UI',
       ]);
       expect(fallback(TargetPlatform.windows, const [Locale('ja')]), [
@@ -78,7 +130,7 @@ void main() {
       fallback(TargetPlatform.windows, const [
         Locale('zh'),
       ], fontFamily: 'LXGW WenKai'),
-      ['Segoe UI', 'Microsoft YaHei UI'],
+      ['Segoe UI', 'Noto Sans SC', 'Microsoft YaHei UI'],
     );
     expect(
       fallback(TargetPlatform.macOS, const [Locale('en')], fontFamily: 'Menlo'),

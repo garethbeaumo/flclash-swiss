@@ -8,13 +8,12 @@ import 'package:fl_clash/views/dashboard/widgets/card.dart';
 import 'package:fl_clash/views/dashboard/widgets/network_takeover.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/gestures.dart' show kPressTimeout;
-import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/test_app.dart';
 import '../../helpers/test_profiles.dart';
-import '../../helpers/host_scaffold.dart';
 
 class _RowCase {
   const _RowCase(
@@ -80,7 +79,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TestApp(
-          child: HostScaffold(body: ListView(children: [card])),
+          child: Scaffold(body: ListView(children: [card])),
         ),
       ),
     );
@@ -115,7 +114,7 @@ void main() {
       expect(testCase.read(container), testCase.initial);
     });
 
-    testWidgets('tapping the ${testCase.name} row flips it in place', (
+    testWidgets('the ${testCase.name} label leaves its setting unchanged', (
       tester,
     ) async {
       await pumpCard(tester, testCase.card);
@@ -123,14 +122,12 @@ void main() {
       await tester.tap(find.text(testCase.title).last);
       await tester.pumpAndSettle();
 
-      expect(find.byType(Scaffold), findsNothing);
-      expect(testCase.read(container), !testCase.initial);
+      expect(find.byType(CommonScaffold), findsNothing);
+      expect(testCase.read(container), testCase.initial);
     });
   }
 
-  testWidgets('on glass a held switch turns its thumb into a lens', (
-    tester,
-  ) async {
+  testWidgets('a held switch stays rectangular on glass', (tester) async {
     await pumpCard(
       tester,
       const LiquidGlassScope(enabled: true, child: NetworkTakeoverCard()),
@@ -144,7 +141,7 @@ void main() {
     final gesture = await tester.startGesture(tester.getCenter(tun));
     await tester.pump(kPressTimeout);
     await tester.pump(const Duration(milliseconds: 100));
-    expect(lensOf(tun), findsOneWidget);
+    expect(lensOf(tun), findsNothing);
     expect(lensOf(switchOf(_rowCases[0])), findsNothing);
     await gesture.up();
     await tester.pumpAndSettle();
@@ -156,17 +153,23 @@ void main() {
   testWidgets('a row says what it is set to', (tester) async {
     await pumpCard(tester, const NetworkTakeoverCard());
 
-    expect(find.text('Port 7890'), findsOneWidget);
-    expect(find.text(currentAppLocalizations.disabled), findsOneWidget);
+    expect(find.text(currentAppLocalizations.switchOff), findsOneWidget);
 
     await tester.tap(switchOf(_rowCases[1]));
     await tester.pumpAndSettle();
 
-    expect(find.text(currentAppLocalizations.enabled), findsOneWidget);
+    expect(
+      find.descendant(
+        of: switchOf(_rowCases[1]),
+        matching: find.text(currentAppLocalizations.switchOn),
+      ),
+      findsOneWidget,
+    );
   });
 
-  testWidgets('narrow tiles drop their icons together before a title is cut '
-      'short', (tester) async {
+  testWidgets('narrow tiles keep their labels and switches aligned', (
+    tester,
+  ) async {
     Future<void> pumpTile(
       double width, [
       TakeoverSwitch kind = TakeoverSwitch.systemProxy,
@@ -175,12 +178,12 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: TestApp(
-            child: HostScaffold(
+            child: Scaffold(
               body: Align(
                 alignment: Alignment.topLeft,
                 child: SizedBox(
                   width: width,
-                  height: 56,
+                  height: 96,
                   child: DashboardDensityScope(
                     density: DashboardDensity.compact,
                     scale: 1,
@@ -196,18 +199,13 @@ void main() {
     }
 
     await pumpTile(400);
-    expect(find.byType(ShapeBadge), findsOneWidget);
+    expect(find.byType(DashboardSwitch), findsOneWidget);
 
     await pumpTile(160);
-    expect(find.byType(ShapeBadge), findsNothing);
     expect(find.byType(DashboardSwitch), findsOneWidget);
-    expect(
-      tester.getTopLeft(find.text('System proxy')).dx,
-      dashboardCardPadding(DashboardDensity.compact).left,
-    );
+    expect(tester.getTopLeft(find.text('System proxy')).dx, 0);
     expect(tester.takeException(), isNull);
 
     await pumpTile(200, TakeoverSwitch.tun);
-    expect(find.byType(ShapeBadge), findsNothing);
   });
 }

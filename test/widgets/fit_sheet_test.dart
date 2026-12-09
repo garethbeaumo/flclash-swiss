@@ -3,30 +3,33 @@ import 'dart:math' as math;
 
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/state.dart';
-import 'package:fl_clash/ui/ui.dart';
+import 'package:fl_clash/ui/metrics.dart';
+import 'package:fl_clash/ui/paged_sheet.dart';
+import 'package:fl_clash/ui/scaffold.dart';
+import 'package:fl_clash/ui/sheet.dart';
+import 'package:fl_clash/ui/sheet_header.dart';
+import 'package:fl_clash/ui/snap_sheet.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/test_app.dart';
-import '../helpers/host_scaffold.dart';
 
 const _view = Size(400, 900);
 final _tallTop = _view.height * (1 - snapSheetDetents.last);
 const _rowHeight = 48.0;
 
 Widget _list(int rows) {
-  return Scaffold(
+  return CommonScaffold(
     title: 'title',
     body: ListView(
       shrinkWrap: true,
       children: [
         for (var index = 0; index < rows; index++)
-          TestRow(
+          ListTile(
             title: Text('row $index'),
             minTileHeight: _rowHeight,
-            minVerticalPadding: 0,
             onTap: () {},
           ),
       ],
@@ -223,7 +226,7 @@ void main() {
   });
 
   double rowBottom(WidgetTester tester, int row) =>
-      tester.getBottomLeft(find.widgetWithText(TestRow, 'row $row')).dy;
+      tester.getBottomLeft(find.widgetWithText(ListTile, 'row $row')).dy;
 
   Future<void> raiseKeyboard(WidgetTester tester, double height) async {
     for (final inset in [height / 4, height / 2, height * 3 / 4, height]) {
@@ -375,7 +378,7 @@ void main() {
       final counts = _Counts();
       await openSheet(
         tester,
-        (_) => Scaffold(
+        (_) => CommonScaffold(
           title: 'title',
           body: _Counted(
             counts: counts,
@@ -481,7 +484,7 @@ void main() {
 
   testWidgets('a nested sheet opened to the tall detent stays there across '
       'a shorter page', (tester) async {
-    Widget page({required VoidCallback onNext}) => Scaffold(
+    Widget page({required VoidCallback onNext}) => CommonScaffold(
       title: 'title',
       body: ListView(
         children: [
@@ -528,14 +531,14 @@ void main() {
     await openSheet(
       tester,
       (_) => NestedPagedSheet(
-        builder: (context) => Scaffold(
+        builder: (context) => CommonScaffold(
           title: 'title',
           body: ListView(
             shrinkWrap: true,
             children: [
               for (var index = 0; index < 11; index++)
-                TestRow(title: Text('row $index'), minTileHeight: _rowHeight),
-              TestRow(
+                ListTile(title: Text('row $index'), minTileHeight: _rowHeight),
+              ListTile(
                 title: const Text('next'),
                 minTileHeight: _rowHeight,
                 onTap: () => Navigator.of(
@@ -665,7 +668,7 @@ void main() {
     'still hand a drag down to the sheet',
     (tester) async {
       final dismissals = <bool>[];
-      Widget page(String name, {VoidCallback? onNext}) => Scaffold(
+      Widget page(String name, {VoidCallback? onNext}) => CommonScaffold(
         title: 'title',
         body: ListView(
           padding: const EdgeInsets.only(top: sheetAppBarHeight),
